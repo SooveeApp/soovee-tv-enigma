@@ -1,0 +1,10 @@
+package online.soovee.tv;
+import android.view.KeyEvent;
+import org.junit.Test;
+import static org.junit.Assert.*;
+public class RemoteDirectKeysTest {
+  @Test public void absolutelyNoForwardingInBrowseMode(){for(int key:new int[]{KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_BACK,KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_PROG_RED,KeyEvent.KEYCODE_0,KeyEvent.KEYCODE_CHANNEL_UP})for(boolean held:new boolean[]{false,true})assertEquals(RemoteDirectKeys.Action.IGNORE,RemoteDirectKeys.route(false,key,held).action());}
+  @Test public void arrowsShortOkAndBackMapToEnigma(){assertEquals(ReceiverClient.Key.UP,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_DPAD_UP,false).key());assertEquals(ReceiverClient.Key.OK,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_DPAD_CENTER,false).key());assertEquals(ReceiverClient.Key.EXIT,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_BACK,false).key());assertEquals(ReceiverClient.Key.MENU,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_MENU,false).key());assertEquals(ReceiverClient.Key.BLUE,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_PROG_BLUE,false).key());}
+  @Test public void longBackAndLongOkNeverSendCommands(){assertEquals(RemoteDirectKeys.Action.LEAVE,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_BACK,true).action());assertNull(RemoteDirectKeys.route(true,KeyEvent.KEYCODE_BACK,true).key());assertEquals(RemoteDirectKeys.Action.LOCAL_KEYS,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_DPAD_CENTER,true).action());assertNull(RemoteDirectKeys.route(true,KeyEvent.KEYCODE_DPAD_CENTER,true).key());}
+  @Test public void volumeAndHomeRemainLocal(){assertEquals(RemoteDirectKeys.Action.IGNORE,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_VOLUME_UP,false).action());assertEquals(RemoteDirectKeys.Action.IGNORE,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_HOME,false).action());assertEquals(RemoteDirectKeys.Action.LEAVE,RemoteDirectKeys.route(true,KeyEvent.KEYCODE_ESCAPE,false).action());}
+}

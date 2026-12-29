@@ -1,0 +1,13 @@
+<resources>
+    <style name="Tv" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/backdrop</item>
+        <item name="android:colorAccent">#FF72D6EC</item>
+        <item name="android:alertDialogTheme">@style/Question</item>
+    </style>
+    <style name="Question" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/question</item>
+        <item name="android:colorAccent">#FF72D6EC</item>
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:colorControlHighlight">#5572D6EC</item>
+    </style>
+</resources>

@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Soovee TV</string>
+    <string name="channels">Kanály</string>
+    <string name="loading">Načítám kanály…</string>
+    <string name="no_channels">Televize téhle aplikaci žádné kanály neukázala.</string>
+    <string name="no_permission">Čtení kanálů není povolené.</string>
+    <string name="no_programme">Program není k dispozici</string>
+    <string name="blocked">Zamčeno rodičovskou kontrolou</string>
+    <string name="unavailable">Bez obrazu: %1$s</string>
+    <string name="no_app">Tenhle kanál jiná aplikace neotevře.</string>
+    <string name="radios">Rádia</string>
+    <string name="all_channels">Všechny kanály</string>
+    <string name="guide">Program</string>
+    <string name="favourites">Oblíbené kanály</string>
+    <string name="side_all">všechny</string>
+    <string name="side_favourites">oblíbené</string>
+    <string name="running">běží %1$d min</string>
+    <string name="tracks">Zvuk a titulky</string>
+    <string name="next_programme">Potom %1$s</string>
+    <string name="favourite">Přidat do oblíbených</string>
+    <string name="unfavourite">Odebrat z oblíbených</string>
+    <string name="open_original">Otevřít v původní aplikaci</string>
+    <string name="sound">Zvuk %1$d</string>
+    <string name="subtitles">Titulky %1$d</string>
+    <string name="subtitles_off">Bez titulků</string>
+    <string name="no_tracks">Kanál teď nenabízí jiný zvuk ani titulky</string>
+    <string name="original_sound">Původní znění</string>
+    <string name="several_languages">Více jazyků</string>
+    <string name="described">popis pro nevidomé</string>
+    <string name="hearing">pro neslyšící</string>
+</resources>
