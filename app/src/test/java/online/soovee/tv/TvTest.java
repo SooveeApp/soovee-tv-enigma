@@ -209,6 +209,15 @@ public class TvTest {
         assertTrue(manifest.contains(".TvActivity\" android:exported=\"false\""));
     }
 
+    /** Nobody may look into the pages of a released app. */
+    @Test
+    public void onlyDebugBuildsOpenThePagesToTools() throws Exception {
+        String code = read("java/online/soovee/tv/TvActivity.java");
+        for (String line : code.split("\n"))
+            if (line.contains("setWebContentsDebuggingEnabled")) assertTrue(line, line.contains("BuildConfig.DEBUG &&"));
+        assertTrue(code.contains("setWebContentsDebuggingEnabled"));
+    }
+
     /** The report runs while somebody watches: it must have no way to the picture. */
     @Test
     public void theReportNeverTouchesTheTuner() throws Exception {

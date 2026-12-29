@@ -77,8 +77,8 @@ public class TvActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         saved = getSharedPreferences("tv", MODE_PRIVATE);
-        // Only ADB can use what this opens: am start … --ez look true lets the Mac see into the station's page.
-        if (getIntent().getBooleanExtra("look", false)) WebView.setWebContentsDebuggingEnabled(true);
+        // Debug builds only, for ADB: am start … --ez look true lets the Mac see into the station's page.
+        if (BuildConfig.DEBUG && getIntent().getBooleanExtra("look", false)) WebView.setWebContentsDebuggingEnabled(true);
         stage = new Stage(new Words(getString(R.string.channels), getString(R.string.guide), getString(R.string.radios),
                 getString(R.string.favourites), getString(R.string.all_channels), getString(R.string.next_programme),
                 getString(R.string.no_programme), getString(R.string.running), getString(R.string.tracks),
