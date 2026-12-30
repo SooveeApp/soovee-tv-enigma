@@ -260,7 +260,7 @@ public class NetworkStageTest {
     }
     private static String names(List<Channel> list){StringBuilder all=new StringBuilder();for(Channel c:list)all.append(c.name()).append(' ');return all.toString().trim();}
     @Test public void cardsGetNumbersAsTheyArePressed(){
-        NetworkStage stage=stage(9,2,null);stage.arrange(new Arranging("Order",NetworkStage.Rows.MAIN,Channel.of(channels(9,2),Channel.Kind.TV),0));
+        NetworkStage stage=stage(9,2,null);stage.arrange(new Arranging("Order",NetworkStage.Rows.MAIN,Channel.of(channels(9,2),Channel.Kind.TV),List.of()));
         assertEquals("ARRANGED",press(stage,Key.RIGHT,Key.RIGHT,Key.OK));press(stage,Key.LEFT,Key.OK);
         // From the full row down to the shorter one, and to its end.
         press(stage,Key.RIGHT,Key.RIGHT,Key.RIGHT,Key.DOWN,Key.OK);
@@ -270,9 +270,9 @@ public class NetworkStageTest {
         assertEquals("TV3 TV2 TV9",names(stage.arranging().numbered()));
         stage.digit(5);assertNull(stage.typed());
         assertEquals("NOTHING",press(stage,Key.GUIDE));assertTrue(stage.busy());
-        assertEquals("NOTHING",press(stage,Key.BACK));assertFalse(stage.busy());
-        assertEquals("TV1 TV2",names(new Arranging("",NetworkStage.Rows.MAIN,Channel.of(channels(9,0),Channel.Kind.TV),2).numbered()));
-        assertEquals("",names(new Arranging("",NetworkStage.Rows.MAIN,List.of(),2).order()));
+        assertEquals("VIEW_CHANGED",press(stage,Key.BACK));assertFalse(stage.busy());
+        assertEquals("TV1 TV2",names(new Arranging("",NetworkStage.Rows.MAIN,Channel.of(channels(9,0),Channel.Kind.TV),channels(2,0)).numbered()));
+        assertEquals("",names(new Arranging("",NetworkStage.Rows.MAIN,List.of(),channels(2,0)).order()));
     }
     @Test public void aChannelIsCarriedThroughTheList(){
         NetworkStage stage=stage(9,2,null);stage.lift(channel(2,"TV2",false));
@@ -303,11 +303,11 @@ public class NetworkStageTest {
         NetworkStage stage=stage(10,2,null);StringBuilder done=new StringBuilder();List<Menu.Row> rows=new ArrayList<>();
         for(String one:new String[]{"Picture:Better","Picture:Voice","Channels:Order","Box:Signal","Box:Recordings","Box:Address"}){String[] part=one.split(":");rows.add(new Menu.Row(part[0],part[1],"now",Menu.Mark.NONE,()->done.append(part[1]).append(' ')));}
         stage.settings(rows,"fine");
-        assertEquals("NOTHING",press(stage,Key.UP,Key.UP,Key.RIGHT,Key.RIGHT,Key.RIGHT));assertTrue(stage.isReceiverTab());
+        assertEquals("NOTHING",press(stage,Key.UP,Key.UP,Key.RIGHT,Key.RIGHT,Key.RIGHT));assertTrue(stage.isSettingsTab());
         press(stage,Key.OK,Key.OK,Key.RIGHT,Key.RIGHT,Key.DOWN,Key.DOWN,Key.DOWN,Key.OK,Key.LEFT,Key.OK,Key.LEFT,Key.OK);
         assertEquals("Better Address Order Better ",done.toString());
         for(String text:new String[]{"Picture|","Voice|now|","fine|"})assertTrue(draw(stage).contains(text));
-        press(stage,Key.BACK);assertFalse(stage.isReceiverTab());
+        press(stage,Key.BACK);assertFalse(stage.isSettingsTab());
         assertEquals("MANAGE",press(stage,Key.MENU));
     }
     @Test public void theRicherRemote(){
@@ -338,10 +338,7 @@ public class NetworkStageTest {
     }
     @Test public void actualDrawerFiltersNoTuningUntilExplicitStation(){
         NetworkStage stage=stage(4,0,null);
-        // Real ref syntax through the existing network adapter.
-        java.util.List<Channel> all=NetworkChannels.adapt(java.util.List.of(
-            new ReceiverClient.Service("C1","1:0:1F:112:2111:20CB:EEEE0000:0:0:0:",""),
-            new ReceiverClient.Service("C2","1:0:1F:113:F207:20CB:EEEE0000:0:0:0:","")));
+        java.util.List<Channel> all=Stations.all("C1","112","2111", "C2","113","F207");
         stage.channels(all,java.util.List.of(all.get(0).key()));stage.play(all.get(0));
         press(stage,Key.OK);
         assertEquals("NOTHING",press(stage,Key.RIGHT));
@@ -363,21 +360,17 @@ public class NetworkStageTest {
         press(stage,Key.OK);assertTrue(draw(stage).contains("PRÁVĚ VYSÍLÁME"));
     }
     @Test public void muxFavouriteAndPlayingUseExactlyMainNumbersAfterReorder(){
-        var all=NetworkChannels.adapt(List.of(
-            new ReceiverClient.Service("CT1 JM HD","1:0:1F:112:2111:20CB:EEEE0000:0:0:0:",""),
-            new ReceiverClient.Service("CT1 JZČ HD","1:0:1F:113:2111:20CB:EEEE0000:0:0:0:",""),
-            new ReceiverClient.Service("CT2 HD","1:0:1F:114:2111:20CB:EEEE0000:0:0:0:",""),
-            new ReceiverClient.Service("Prima sport","1:0:1F:115:0404:20CB:EEEE0000:0:0:0:","")));
+        var all=Stations.all("CT1 JM HD","112","2111", "CT1 JZČ HD","113","2111", "CT2 HD","114","2111", "Prima sport","115","0404");
         Channel jm=all.get(0),jzc=all.get(1),ct2=all.get(2),sport=all.get(3);
         NetworkStage stage=stage(0,0,null);stage.channels(all,List.of(jm.key(),jzc.key(),ct2.key()));
         assertEquals("1",stage.byKey(jzc.key()).number());assertEquals("2",stage.byKey(ct2.key()).number());assertEquals("",stage.byKey(jm.key()).number());
         stage.selection(NetworkStage.View.FAVOURITES,"");assertEquals("",stage.focused().number());press(stage,Key.DOWN);assertEquals("1",stage.focused().number());
-        stage.selection(NetworkStage.View.MULTIPLEXES,NetworkCatalogue.mux(jm.key()));assertEquals("",stage.focused().number());press(stage,Key.DOWN);assertEquals("1",stage.focused().number());press(stage,Key.DOWN);assertEquals("2",stage.focused().number());
+        stage.selection(NetworkStage.View.MULTIPLEXES,NetworkCatalogue.mux(jm));assertEquals("",stage.focused().number());press(stage,Key.DOWN);assertEquals("1",stage.focused().number());press(stage,Key.DOWN);assertEquals("2",stage.focused().number());
         stage.play(ct2);assertEquals("2",stage.playing().number());press(stage,Key.OK);assertEquals("2",stage.focused().number());
         stage.play(jm);assertEquals("",stage.playing().number());assertTrue(draw(stage).contains("REG"));
-        stage.region(jm.key());stage.channels(all,List.of(jm.key(),jzc.key(),ct2.key()));assertEquals("1",stage.playing().number());assertEquals("",stage.byKey(jzc.key()).number());
+        stage.regions(picked(jm.key()));stage.channels(all,List.of(jm.key(),jzc.key(),ct2.key()));assertEquals("1",stage.playing().number());assertEquals("",stage.byKey(jzc.key()).number());
         stage.digit(1);assertEquals(jm.key(),stage.typed().key());
-        stage.channels(NetworkCatalogue.ordered(all,NetworkCatalogue.Order.CUSTOM,NetworkCatalogue.moveMain(all,jm.key(),sport.key(),0)),List.of(jm.key(),ct2.key()));
+        stage.channels(NetworkCatalogue.ordered(all,NetworkCatalogue.Order.CUSTOM,NetworkCatalogue.moveMain(all,picked(jm.key()),sport.key(),0)),List.of(jm.key(),ct2.key()));
         assertEquals("2",stage.playing().number());assertEquals("3",stage.byKey(ct2.key()).number());stage.digit(1);assertEquals(sport.key(),stage.typed().key());
     }
 
@@ -493,6 +486,19 @@ public class NetworkStageTest {
     }
 
     @Test
+    public void aRadiosPageTakesThePlaceOfItsScreen() {
+        NetworkStage stage = telling();
+        stage.play(channel(102, "Radio2", true));
+        assertFalse(draw(stage).contains("HbbTV"));
+        stage.hbbtv("HbbTV", true);
+        assertTrue(draw(stage).contains("podrž OK · HbbTV"));
+        stage.paged(true);
+        assertFalse(draw(stage).contains("PRÁVĚ VYSÍLÁ"));
+        stage.paged(false);
+        assertTrue(draw(stage).contains("PRÁVĚ VYSÍLÁ"));
+    }
+
+    @Test
     public void theArrowOpensTheGuideOfThatChannelAndBackLeadsToTheList() {
         NetworkStage stage = telling();
         press(stage, Key.DOWN, Key.DOWN, Key.RIGHT);
@@ -501,5 +507,40 @@ public class NetworkStageTest {
         press(stage, Key.DOWN, Key.BACK);
         assertTrue(draw(stage).contains("PRÁVĚ NA TV4"));
         assertEquals("PLAY TV4", press(stage, Key.OK));
+    }
+    private static Regions picked(String key){return Regions.of(List.of(key),List.of(),List.of());}
+
+    /** From the cards to the list they made; holding OK takes the channel along to be moved. */
+    @Test public void afterTheNumbersComesTheList(){
+        NetworkStage stage=stage(9,2,null);List<Channel> tv=Channel.of(channels(9,2),Channel.Kind.TV);
+        stage.arrange(new Arranging("",NetworkStage.Rows.MAIN,tv,List.of()));
+        assertEquals("NOTHING",press(stage,Key.BACK));assertFalse(stage.busy());
+        stage.arrange(new Arranging("",NetworkStage.Rows.MAIN,tv,List.of()));
+        assertEquals("VIEW_CHANGED",press(stage,Key.OK,Key.BACK));assertFalse(stage.busy());assertEquals(NetworkStage.Rows.MAIN,stage.listed());
+        stage=stage(9,3,null);stage.arrange(new Arranging("",NetworkStage.Rows.RADIOS,Channel.of(channels(9,3),Channel.Kind.RADIO),List.of()));
+        press(stage,Key.OK,Key.BACK);assertEquals(NetworkStage.Rows.RADIOS,stage.listed());
+    }
+    /** Held among the cards, a channel is carried there; the numbers go by the places. */
+    @Test public void aCardIsCarriedAmongTheOthers(){
+        NetworkStage stage=stage(9,2,null);List<Channel> tv=Channel.of(channels(9,2),Channel.Kind.TV);
+        stage.arrange(new Arranging("",NetworkStage.Rows.MAIN,tv,List.of(tv.get(4),tv.get(2),tv.get(0))));Arranging cards=stage.arranging();
+        // Stands on TV2, the first without a number; the cards are laid out as ordered: 5 3 1 2 4 6 7 8 9.
+        assertEquals("TV2",cards.focused().name());assertEquals("NOTHING",press(stage,Key.HOLD));assertTrue(cards.held());
+        assertTrue(draw(stage).contains("OK položit"));
+        assertEquals("ARRANGED",press(stage,Key.LEFT,Key.LEFT,Key.OK));assertEquals("TV5 TV2 TV3 TV1 TV4 TV6 TV7 TV8 TV9",names(cards.order()));assertEquals("TV5 TV2 TV3 TV1",names(cards.numbered()));
+        // Down a row, out of the numbered ones; one place aside among the rest gives nobody a number.
+        assertEquals("ARRANGED",press(stage,Key.HOLD,Key.DOWN,Key.OK));assertEquals("TV5 TV3 TV1 TV4 TV6 TV7 TV8 TV9 TV2",names(cards.order()));assertEquals("TV5 TV3 TV1",names(cards.numbered()));
+        assertEquals("ARRANGED",press(stage,Key.HOLD,Key.LEFT,Key.OK));assertEquals("TV5 TV3 TV1 TV4 TV6 TV7 TV8 TV2 TV9",names(cards.order()));assertEquals(3,cards.numbered().size());
+        // Back returns it and stays among the cards; put where it was it has not moved.
+        assertEquals("NOTHING",press(stage,Key.HOLD,Key.UP,Key.BACK));assertTrue(stage.busy());assertEquals("TV5 TV3 TV1 TV4 TV6 TV7 TV8 TV2 TV9",names(cards.order()));
+        assertEquals("NOTHING",press(stage,Key.HOLD,Key.OK));assertFalse(cards.held());
+        assertEquals("VIEW_CHANGED",press(stage,Key.BACK));assertFalse(stage.busy());
+        // Moving alone is enough to be shown the list.
+        stage.arrange(new Arranging("",NetworkStage.Rows.MAIN,tv,List.of()));press(stage,Key.HOLD,Key.RIGHT,Key.OK);assertEquals("",names(stage.arranging().numbered()));assertEquals("VIEW_CHANGED",press(stage,Key.BACK));
+    }
+    /** Numbers given before stay on their channels when the cards are laid out in another order. */
+    @Test public void numbersFollowTheirCards(){
+        List<Channel> tv=channels(5,0);Arranging cards=new Arranging("",NetworkStage.Rows.MAIN,tv,List.of(tv.get(3),tv.get(0)));
+        assertEquals("TV4 TV1",names(cards.numbered()));assertEquals("TV4 TV1 TV2 TV3 TV5",names(cards.order()));assertEquals("TV2",cards.focused().name());
     }
 }

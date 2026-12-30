@@ -1,4 +1,8 @@
 plugins { id 'com.android.application' }
+// Signed with your own key when -PsooveeKeyProperties=<file> is given, otherwise with the debug key.
+def soveeKey = new Properties()
+def keyFile = providers.gradleProperty('sooveeKeyProperties').map { file(it) }.getOrNull()
+if (keyFile?.exists()) keyFile.withInputStream { soveeKey.load(it) }
 android {
  namespace 'online.soovee.tv'
  compileSdk 34
@@ -6,17 +10,32 @@ android {
   applicationId 'online.soovee.tv.enigma'
   minSdk 26
   targetSdk 34
-  versionCode 29
-  versionName '0.3.8-dev-enigma'
+  versionCode 41
+  versionName '0.3.9'
   buildConfigField 'String', 'GUIDE', "\"${providers.gradleProperty('sooveeGuide').getOrElse('')}\""
  }
  buildFeatures { buildConfig true }
- buildTypes { release { minifyEnabled false; signingConfig signingConfigs.debug } }
+ signingConfigs {
+  if (soveeKey.getProperty('storeFile') != null) {
+   soovee {
+    storeFile new File(keyFile.parentFile, soveeKey.getProperty('storeFile'))
+    storePassword soveeKey.getProperty('storePassword')
+    keyAlias soveeKey.getProperty('keyAlias')
+    keyPassword soveeKey.getProperty('keyPassword')
+   }
+  }
+ }
+ buildTypes { release { minifyEnabled false; signingConfig signingConfigs.findByName('soovee') ?: signingConfigs.debug } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {
  implementation 'androidx.media3:media3-exoplayer:1.4.1'
  implementation 'androidx.media3:media3-ui:1.4.1'
+ implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
+ implementation 'androidx.media3:media3-exoplayer-dash:1.4.1'
+ implementation 'androidx.media3:media3-exoplayer-smoothstreaming:1.4.1'
+ implementation 'androidx.media3:media3-exoplayer-rtsp:1.4.1'
+ implementation 'org.tukaani:xz:1.10'
  testImplementation 'junit:junit:4.13.2'
  testImplementation 'org.json:json:20240303'
 }

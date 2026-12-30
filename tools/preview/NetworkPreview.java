@@ -178,10 +178,11 @@ public class NetworkPreview implements Paper {
         String a = "OBRAZ A ZVUK", b = "KANÁLY", c = "PŘIJÍMAČ";
         Menu.Mark no = Menu.Mark.NONE;
         stage.settings(List.of(new Menu.Row(a, "Vylepšení obrazu", "Zapnuto pro kanály 540p", no, none), new Menu.Row(a, "Popis pro nevidomé", "Zapnutý, kde ho stanice vysílá", Menu.Mark.ON, none),
-                new Menu.Row(b, "Skupina kanálů", "Všechny skupiny", no, none), new Menu.Row(b, "Řazení", "Pořadí přijímače", no, none), new Menu.Row(b, "Region ČT1", "Automaticky", no, none),
+                new Menu.Row(b, "Skupiny kanálů", "Všechny skupiny", no, none), new Menu.Row(b, "Řazení", "Pořadí přijímače", no, none), new Menu.Row(b, "Region ČT1", "Automaticky", no, none),
                 new Menu.Row(b, "Obnovit seznam", "Po novém ladění přijímače", no, none), new Menu.Row(c, "Ovladač přijímače", "Jeho obrazovka, menu a ladění", no, none),
                 new Menu.Row(c, "Stav a signál", "Tunery a údaje přijímače", no, none), new Menu.Row(c, "Nahrávky a časovače", "Jen k prohlížení", no, none),
-                new Menu.Row(c, "Připojení", "192.168.1.10", no, none), new Menu.Row(c, "Anténa tohoto zařízení", "Vlastní tuner, když ho má", no, none)), "Připojeno  ·  89 stanic");
+                new Menu.Row(c, "Připojení", "192.168.1.10", no, none), new Menu.Row(c, "Anténa tohoto zařízení", "Vlastní tuner, když ho má", no, none),
+                new Menu.Row("Z INTERNETU", "IPTV playlisty", "Přidat playlist z internetu", no, none), new Menu.Row("Z INTERNETU", "Program z internetu", "Přidat adresu XMLTV", no, none)), "Připojeno  ·  89 stanic");
         shot(stage, to + "enigma-kanaly.png", false);
         stage.play(all.get(1));
         stage.key(Keys.Key.LEFT, NOW);
@@ -211,7 +212,7 @@ public class NetworkPreview implements Paper {
         shot(stage, to + "enigma-nastaveni.png", false);
         stage.key(Keys.Key.BACK, NOW);
         List<Channel> tv = Channel.of(all, Channel.Kind.TV);
-        Arranging cards = new Arranging("Srovnat kanály podle sebe", NetworkStage.Rows.MAIN, tv, 0);
+        Arranging cards = new Arranging("Srovnat kanály podle sebe", NetworkStage.Rows.MAIN, tv, List.of());
         stage.arrange(cards);
         for (Keys.Key key : new Keys.Key[]{Keys.Key.RIGHT, Keys.Key.OK, Keys.Key.RIGHT, Keys.Key.RIGHT, Keys.Key.OK, Keys.Key.LEFT, Keys.Key.LEFT, Keys.Key.LEFT, Keys.Key.OK, Keys.Key.DOWN, Keys.Key.RIGHT}) stage.key(key, NOW);
         shot(stage, to + "enigma-srovnat.png", false);
@@ -227,5 +228,35 @@ public class NetworkPreview implements Paper {
                 new Menu.Row("TITULKY", "Bez titulků", "", Menu.Mark.CHOSEN, none), new Menu.Row("TITULKY", "Čeština", "", Menu.Mark.OTHER, none),
                 new Menu.Row("OBRAZ", "Vylepšení obrazu", "Zapnuto", no, none), new Menu.Row("TLAČÍTKA HBBTV", "Červené", "", no, none))));
         shot(stage, to + "enigma-zvuk.png", true);
+        stage.menu(new Menu("IPTV playlisty", "Stanice z internetu mezi ostatními kanály", "OK vybrat · Zpět zavřít", List.of(
+                new Menu.Row("PŘIDANÉ", "example.com · moje.m3u", "128 stanic z 640", no, none), new Menu.Row("PŘIDAT", "Zadat adresu", "M3U, M3U8, XSPF, PLS, JSON, Enigma2", no, none),
+                new Menu.Row("PŘIDAT", "Vybrat soubor", "z tohoto zařízení nebo USB", no, none))));
+        shot(stage, to + "enigma-iptv.png", false);
+        stage.menu(new Menu("Které kanály ukázat?", "Skupiny z přijímače, můžete zapnout i víc", "OK vybrat · Zpět zavřít", List.of(
+                new Menu.Row("", "Last Scanned", "19 stanic · ČRo Radiožurnál, ČRo Dvojka", Menu.Mark.OFF, none),
+                new Menu.Row("", "TV DVB-T2 (TV)", "50 stanic · A11, ABC TV, Barrandov Krimi, CNN Prima News", Menu.Mark.OFF, none),
+                new Menu.Row("", "RADIA DVB-T2 (TV)", "18 stanic · Český Impuls, Rádio Impuls, Rock Zone 105,9", Menu.Mark.ON, none),
+                new Menu.Row("", "Aktuální DVB-T2 (TV)", "56 stanic · A11, ABC TV, Barrandov Krimi, CNN Prima News", Menu.Mark.ON, none),
+                new Menu.Row("HOTOVO", "Použít výběr", "2 skupiny", no, none))));
+        shot(stage, to + "enigma-skupiny.png", false);
+        stage.menu(null);
+        stage.stopped();
+        stage.quiet();
+        String[][] air = {{"CT 1 HD T2", "2111"}, {"CT 2 HD T2", "2111"}, {"CT 24 HD T2", "2111"}, {"CNN Prima News", "F206"}, {"Prima", "F206"}, {"Prima COOL", "F206"}, {"A11", "F207"}, {"JOJ Family", "F207"},
+                {"NOVA", "F207"}, {"Nova Cinema", "F207"}, {"Warner TV", "F207"}, {"CS Mystery", "404"}, {"JOJ Family", "404"}, {"Nova", "404"}, {"Nova Action", "404"}, {"Nova Cinema", "404"}};
+        List<ReceiverClient.Service> services = new ArrayList<>();
+        for (int i = air.length - 1; i >= 0; i--) services.add(new ReceiverClient.Service(air[i][0], "1:0:1F:" + (i + 100) + ":" + air[i][1] + ":20CB:EEEE0000:0:0:0:"));
+        List<Channel> twice = new ArrayList<>();
+        for (Channel one : NetworkCatalogue.ordered(Names.tidy(NetworkChannels.adapt(services)), NetworkCatalogue.Order.MULTIPLEX, null)) twice.add(one.as("" + (twice.size() + 1), one.name()));
+        for (Channel one : twice) { SLUGS.put(one.key(), Names.region(one.name()) != null ? "ct1" : Names.slug(one.name())); guides.put(one.key(), guides.get(all.get(twice.indexOf(one) % 5).key())); }
+        stage.channels(twice, List.of());
+        stage.sort("multiplexy");
+        stage.arrange(new Arranging("Srovnat kanály podle sebe", NetworkStage.Rows.MAIN, twice, List.of(twice.get(0), twice.get(8), twice.get(4))));
+        shot(stage, to + "enigma-srovnat-mux.png", false);
+        for (int i = 0; i < 9; i++) stage.key(Keys.Key.RIGHT, NOW);
+        stage.key(Keys.Key.HOLD, NOW);
+        shot(stage, to + "enigma-presunout-mux.png", false);
+        stage.key(Keys.Key.BACK, NOW);
+        shot(stage, to + "enigma-kanaly-mux.png", false);
     }
 }

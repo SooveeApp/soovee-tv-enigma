@@ -23,6 +23,29 @@ public class ReceiverClientTest {
     @Test public void noHardCoded4001ForRadio(){assertTrue(new ReceiverClient.Service("Radio","1:0:2:112:2111:20CB:EEEE0000:0:0:0:").radio());assertFalse(CHANNEL.radio());}
     @Test public void parsesServicesAndSkipsMissingFields() throws Exception{String json="{\"services\":[{\"servicename\":\"Česká TV\",\"servicereference\":\""+REF+"\"},{\"servicename\":\"missing\"},null]}";assertEquals(1,ReceiverClient.services(new JSONObject(json)).size());assertEquals("Česká TV",ReceiverClient.services(new JSONObject(json)).get(0).name());}
     @Test public void epgUsesSecondsAndSorts()throws Exception{String text="{\"events\":[{\"title\":\"Later\",\"begin_timestamp\":2000,\"duration_sec\":900},{\"title\":\"Early\",\"begin_timestamp\":1000,\"duration_sec\":300,\"shortdesc\":\"Description\"},{\"title\":\"missing\"}]}";var data=ReceiverClient.programmes(new JSONObject(text));assertEquals(2,data.size());assertEquals("Early",data.get(0).title());assertEquals(1300,data.get(0).end());assertEquals("Description",data.get(0).description());}
+    /** Radiožurnál has a week of 800 programmes and the receiver needs 3.6 s to tell them. */
+    @Test public void aLongGuideIsWaitedFor()throws Exception{
+        java.util.Map<String,Integer> waits=new java.util.LinkedHashMap<>();
+        ReceiverClient client=new ReceiverClient(BOX,null,null){
+            @Override java.net.HttpURLConnection connect(URI uri,boolean stream){
+                return new java.net.HttpURLConnection(null){
+                    @Override public void connect(){}
+                    @Override public void disconnect(){waits.put(uri.getPath(),getReadTimeout());}
+                    @Override public boolean usingProxy(){return false;}
+                    @Override public int getResponseCode(){return 200;}
+                    @Override public long getContentLengthLong(){return -1;}
+                    @Override public java.io.InputStream getInputStream(){
+                        String next=uri.getPath().endsWith("next")?"2000":"1000";
+                        return new java.io.ByteArrayInputStream(("{\"events\":[{\"title\":\"P"+next+"\",\"begin_timestamp\":"+next+",\"duration_sec\":1000}]}").getBytes());
+                    }
+                };
+            }
+        };
+        var both=client.nowAndNext(CHANNEL);
+        assertEquals("P1000",both.get(0).title());assertEquals("P2000",both.get(1).title());
+        client.epg(CHANNEL);client.batchGuide(CHANNEL);
+        for(int wait:waits.values())assertTrue(wait>=10_000);assertEquals(4,waits.size());
+    }
     @Test public void remoteControlKnownKeyCodes(){assertEquals(352,ReceiverClient.Key.OK.code);assertEquals(139,ReceiverClient.Key.MENU.code);assertEquals(103,ReceiverClient.Key.UP.code);assertEquals(174,ReceiverClient.Key.EXIT.code);}
     @Test public void radioGroupsComeFromTheirOwnRoot()throws Exception{
         String tv="1:7:1:0:0:0:0:0:0:0:FROM BOUQUET \"a.tv\" ORDER BY bouquet",radio="1:7:2:0:0:0:0:0:0:0:FROM BOUQUET \"a.radio\" ORDER BY bouquet";

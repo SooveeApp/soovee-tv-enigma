@@ -7,62 +7,54 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Client-side catalogue: stable full service keys, no modification of Enigma bouquets. */
+/** The list of channels as somebody wants it, by stable keys; whoever provides the channels is never changed. */
 final class NetworkCatalogue {
-    enum Order { RECEIVER, ALPHABET, CUSTOM }
+    enum Order { RECEIVER, MULTIPLEX, ALPHABET, CUSTOM }
     record Mux(String id,String label,List<Channel> stations) {}
     static String mux(String key){
         if(!key.startsWith("enigma:"))return "";
-        String ref=key.substring(7);if(!ReceiverClient.isBroadcastReference(ref))return "";
+        String ref=key.substring(7);if(!ref.matches("1:(?:[0-9A-Fa-f]+:){9}"))return "";
         String[] p=ref.toUpperCase(Locale.ROOT).split(":");
         return p[6]+":"+p[5]+":"+p[4];
     }
+    /** A tuner tells the numbers one by one; written the same way as the receiver does. */
+    static String mux(Channel c){
+        if(c.online())return "";
+        if(c.transport()<=0||c.network()<=0)return mux(c.key());
+        boolean aerial=c.type().startsWith("TYPE_DVB_T");
+        return (aerial?"EEEE0000":"0")+":"+Integer.toHexString(c.network()).toUpperCase(Locale.ROOT)+":"+Integer.toHexString(c.transport()).toUpperCase(Locale.ROOT);
+    }
     static String muxLabel(String id){
-        String[] p=id.split(":");if(p.length!=3)return "Neznámý multiplex";
+        String[] p=id.split(":");if(p.length!=3)return Say.it("Neznámý multiplex","Unknown multiplex");
         String name=p[0].startsWith("EEEE")?"DVB-T/T2":"Multiplex";
         // Exact Czech terrestrial identity confirmed by CTÚ transmitter table; frequencies depend on transmitter.
         if("EEEE0000".equals(p[0])&&"20CB".equals(p[1]))name=switch(p[2]){case "2111"->"MUX 21";case "F206"->"MUX 22";case "F207"->"MUX 23";case "0404","404"->"MUX 24";default->name;};
         return name+" · TSID "+p[2]+" · ONID "+p[1];
     }
+    /** Beside the name of a channel, as some are on the air twice; empty when its number is not known. */
+    static String muxName(Channel c){if(c.online())return "IPTV";int n=muxOrder(mux(c));return n==Integer.MAX_VALUE?"":"MUX "+n;}
     static int muxOrder(String id){String[] p=id.split(":");if(p.length!=3||!"EEEE0000".equals(p[0])||!"20CB".equals(p[1]))return Integer.MAX_VALUE;return switch(p[2]){case "2111"->21;case "F206"->22;case "F207"->23;case "0404","404"->24;default->Integer.MAX_VALUE;};}
     static List<Mux> multiplexes(List<Channel> all){
         Map<String,List<Channel>> groups=new LinkedHashMap<>();
-        for(Channel c:all){String id=mux(c.key());if(!id.isEmpty())groups.computeIfAbsent(id,k->new ArrayList<>()).add(c);}
+        for(Channel c:all){String id=mux(c);if(!id.isEmpty())groups.computeIfAbsent(id,k->new ArrayList<>()).add(c);}
         List<Mux> result=new ArrayList<>();for(var e:groups.entrySet())result.add(new Mux(e.getKey(),muxLabel(e.getKey()),e.getValue()));
         result.sort(java.util.Comparator.comparingInt((Mux m)->muxOrder(m.id())).thenComparing(Mux::id));return result;
     }
-    static boolean currentTerrestrial(ReceiverClient.Service group){return Names.slug(group.name()).startsWith("aktualnidvbt2");}
-    static ReceiverClient.Service currentGroup(List<ReceiverClient.Service> groups,boolean radio){
-        for(var g:groups){String slug=Names.slug(g.name());if(!currentTerrestrial(g))continue;
-            if(radio&&(slug.endsWith("radio")||slug.endsWith("radia")||slug.endsWith("radios")||slug.endsWith("radiochannels")))return g;
-            if(!radio&&slug.equals("aktualnidvbt2tv"))return g;
-        }return null;
-    }
-    static List<Channel> regions(List<Channel> all){
-        List<Channel> list=new ArrayList<>();for(Channel c:all)if(c.kind()==Channel.Kind.TV&&Names.region(Names.clean(c.name()))!=null)list.add(c);return list;
-    }
-    static Channel selectedRegion(List<Channel> all,String preferred){
-        List<Channel> options=regions(all);if(options.isEmpty())return null;
-        int index=preferred==null?-1:Channel.find(options,preferred);if(index>=0)return options.get(index);
-        for(String region:Names.REGIONS)for(Channel c:options)if(region.equals(Names.region(Names.clean(c.name()))))return c;
-        return options.get(0);
-    }
-    static List<Channel> mainTV(List<Channel> all,String preferred){
-        Channel selected=selectedRegion(all,preferred);List<Channel> result=new ArrayList<>();boolean added=false;
+    /** Television as it is listed: a station with regional variants once, where the first of them is. */
+    static List<Channel> mainTV(List<Channel> all,Regions regions){
+        Map<String,Channel> stand=regions.stand(all);List<Channel> result=new ArrayList<>();java.util.Set<String> there=new java.util.HashSet<>();
         for(Channel c:all){
             if(c.kind()!=Channel.Kind.TV)continue;
-            if(Names.region(Names.clean(c.name()))!=null){
-                if(!added&&selected!=null){result.add(selected);added=true;}
-            }else result.add(c);
+            Channel shown=stand.getOrDefault(c.key(),c);if(there.add(shown.key()))result.add(shown);
         }
         List<Channel> numbered=new ArrayList<>();int n=0;for(Channel c:result)numbered.add(c.as(Integer.toString(++n),c.name()));return numbered;
     }
     /** Assign the numbers of the current primary TV order to all views of each full ref.
-     * Alternate CT1 services retain their full ref/name, but have no independent remote number.
+     * Regional variants that are not shown retain their full ref/name, but have no independent remote number.
      * Other service kinds retain their existing numbers and order. */
-    static List<Channel> numberedViews(List<Channel> all,String preferred){
+    static List<Channel> numberedViews(List<Channel> all,Regions regions){
         Map<String,Channel> primary=new LinkedHashMap<>();
-        for(Channel c:mainTV(all,preferred))primary.put(c.key(),c);
+        for(Channel c:mainTV(all,regions))primary.put(c.key(),c);
         List<Channel> result=new ArrayList<>(all.size());
         for(Channel c:all)result.add(c.kind()==Channel.Kind.TV?primary.getOrDefault(c.key(),c.as("",c.name())):c);
         return result;
@@ -72,24 +64,28 @@ final class NetworkCatalogue {
         try{return Math.max(0,Integer.parseInt(c.number()));}catch(NumberFormatException e){return 0;}
     }
     static List<Channel> ordered(List<Channel> original,Order mode,List<String> keys){
+        Map<String,Channel> known=new LinkedHashMap<>();for(Channel c:original)known.putIfAbsent(c.key(),c);
         List<Channel> result=new ArrayList<>();
-        if(mode==Order.CUSTOM&&keys!=null){for(String key:keys){int i=Channel.find(original,key);if(i>=0&&!result.contains(original.get(i)))result.add(original.get(i));}}
-        for(Channel c:original)if(!result.contains(c))result.add(c);
+        if(mode==Order.CUSTOM&&keys!=null)for(String key:keys){Channel c=known.remove(key);if(c!=null)result.add(c);}
+        result.addAll(known.values());
+        // Within one multiplex as the receiver has them; what has none comes last.
+        if(mode==Order.MULTIPLEX)result.sort(java.util.Comparator.comparingInt((Channel c)->muxOrder(mux(c))).thenComparing(c->mux(c).isEmpty()?1:0).thenComparing(NetworkCatalogue::mux));
         if(mode==Order.ALPHABET){Collator c=Collator.getInstance(Locale.forLanguageTag("cs-CZ"));result.sort((a,b)->c.compare(a.name(),b.name()));}
         return result;
     }
-    static List<String> moveMain(List<Channel> all,String preferred,String key,int destination){
-        List<Channel> visible=mainTV(all,preferred);int from=Channel.find(visible,key);
+    static List<String> moveMain(List<Channel> all,Regions regions,String key,int destination){
+        List<Channel> visible=mainTV(all,regions);int from=Channel.find(visible,key);
         if(from<0)return move(all,key,destination);
         Channel moving=visible.remove(from);visible.add(Math.max(0,Math.min(destination,visible.size())),moving);
-        return main(all,visible);
+        return main(all,visible,regions);
     }
-    /** Keys of everything, television in this order; every regional ČT1 goes with the one that is shown. */
-    static List<String> main(List<Channel> all,List<Channel> visible){
-        List<String> keys=new ArrayList<>();List<Channel> variants=regions(all);
-        for(Channel c:visible){keys.add(c.key());if(Names.region(Names.clean(c.name()))!=null)for(Channel region:variants)if(!keys.contains(region.key()))keys.add(region.key());}
-        for(Channel c:all)if(!keys.contains(c.key()))keys.add(c.key());
-        return keys;
+    /** Keys of everything, television in this order; every regional variant goes with the one that is shown. */
+    static List<String> main(List<Channel> all,List<Channel> visible,Regions regions){
+        java.util.Set<String> keys=new java.util.LinkedHashSet<>();Map<String,List<String>> behind=new LinkedHashMap<>();
+        for(var one:regions.stand(all).entrySet())behind.computeIfAbsent(one.getValue().key(),k->new ArrayList<>()).add(one.getKey());
+        for(Channel c:visible){keys.add(c.key());keys.addAll(behind.getOrDefault(c.key(),List.of()));}
+        for(Channel c:all)keys.add(c.key());
+        return new ArrayList<>(keys);
     }
     /** Keys of everything; only the channels of one list change places among themselves. */
     static List<String> within(List<Channel> all,List<Channel> wanted){
@@ -112,6 +108,8 @@ final class NetworkCatalogue {
         for(String key:keys){
             String name=names.get(key),found=key;
             if(name!=null&&!offered.contains(key))for(Channel c:now)if(c.name().equals(name)&&!used.contains(c.key())&&band(c.key()).equals(band(key))){found=c.key();used.add(found);break;}
+            // Written down before the multiplex belonged to it.
+            if(!offered.contains(found)&&key.matches("\\d+:\\d+"))for(Channel c:now)if(c.key().startsWith(key+":")){found=c.key();break;}
             result.add(found);
         }
         return result;

@@ -23,6 +23,18 @@ final class Names {
     private static final Pattern CT = Pattern.compile("(?i)^[CČ]T\\s*(\\d+|sport|:D|art)(.*)$");
     private static final Pattern CT1 = Pattern.compile("^ČT1(?: (?!HD$)([A-ZČŽŠ]{2,3}))?(?: HD)?$");
 
+    /**
+     * Stations known to be broadcast once per region, each country's own. What follows the name is the region and
+     * everybody writes it differently ("BBC One Lon", "BBC One London HD"), so it is not checked where it cannot be mistaken.
+     */
+    private static final String[][] REGIONAL = {
+            {"WDR", "WDR(?: .+)?"}, {"NDR", "NDR(?: .+)?"}, {"MDR", "MDR(?: .+)?"}, {"SWR", "SWR(?: .+)?"}, {"rbb", "rbb(?: .+)?"},
+            {"BR Fernsehen", "BR(?: Fernsehen| FS)? (?:Nord|S(?:ü|ue)d)"}, {"ORF 2", "ORF ?2(?: .+)?"},
+            {"BBC One", "BBC (?:One|1)(?: .+)?"}, {"ITV1", "ITV ?1(?: .+)?"}, {"TVP3", "TVP ?3(?: .+)?"},
+            {"France 3", "France 3(?: .+)?"}, {"Rai 3", "Rai 3(?: .+)?"}, {"La 1", "La 1(?: .+)?"}};
+    /** The same an hour later is another channel. */
+    private static final Pattern LATER = Pattern.compile("\\+ ?\\d");
+
     /** Tests and notices of the transmitter's operator, with no programme to watch. */
     private static final Pattern SERVICE = Pattern.compile("(?i)^(test[ -]?\\d*|nala[dď]te se .*)$");
     /** The multiplex sends some names without accents. */
@@ -70,6 +82,25 @@ final class Names {
         Matcher ct1 = CT1.matcher(name);
         if (!ct1.matches()) return null;
         return ct1.group(1) == null ? "" : ct1.group(1).replace('Č', 'C');
+    }
+
+    /** Whose regional variant a cleaned name is, or null for a channel that is not known to have any. */
+    static String station(String name) {
+        if (region(name) != null) return "ČT1";
+        String plain = HIGH.matcher(name).replaceAll("");
+        if (LATER.matcher(plain).find()) return null;
+        for (String[] one : REGIONAL) if (plain.matches("(?iu)" + one[1])) return one[0];
+        return null;
+    }
+
+    /** Readable names, tests and notices left out; every region stays, the list chooses among them. */
+    static List<Channel> readable(List<Channel> channels) {
+        List<Channel> readable = new ArrayList<>();
+        for (Channel channel : channels) {
+            String name = clean(channel.name());
+            if (!SERVICE.matcher(name).matches()) readable.add(channel.as(channel.number(), marked(name, channel)));
+        }
+        return readable;
     }
 
     /** Readable names, and one ČT1: the preferred region under the lowest number. Expects the list in order. */

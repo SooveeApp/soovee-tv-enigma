@@ -11,7 +11,7 @@ import java.util.Arrays;
 
 /** Where the guide waits for the next start. Written whole or not at all: a TV is switched off at any moment. */
 final class GuideFile {
-    static final String AIRED = "guide.tsv", WEB = "guide-web.tsv";
+    static final String AIRED = "guide.tsv";
 
     private GuideFile() { }
 

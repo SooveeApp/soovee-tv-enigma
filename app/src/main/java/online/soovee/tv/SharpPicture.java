@@ -369,7 +369,7 @@ final class SharpPicture implements SurfaceHolder.Callback {
         since = now;
         shown = 0;
         skipped = 0;
-        if (slow >= 3) fail("zařízení nestíhá");
+        if (slow >= 3) fail(Say.it("zařízení nestíhá", "the device cannot keep up"));
     }
 
     /** More than one picture in fifty lost is seen. */

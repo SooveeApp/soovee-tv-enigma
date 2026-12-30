@@ -18,6 +18,9 @@ interface Paper {
     /** The channel's logo from the app: how many times wider than tall, 0 when there is none. */
     float logo(String name);
 
+    /** What the logo lies on; most are made for white. */
+    default int ground(String name) { return 0xFFFFFFFF; }
+
     /** Draws that logo exactly there. */
     void picture(String name, float x, float y, float w, float h);
 

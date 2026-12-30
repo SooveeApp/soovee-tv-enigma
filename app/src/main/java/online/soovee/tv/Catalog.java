@@ -40,14 +40,14 @@ final class Catalog {
                 TvContract.Channels.COLUMN_TYPE, TvContract.Channels.COLUMN_SERVICE_TYPE,
                 TvContract.Channels.COLUMN_BROWSABLE, TvContract.Channels.COLUMN_SEARCHABLE,
                 TvContract.Channels.COLUMN_ORIGINAL_NETWORK_ID, TvContract.Channels.COLUMN_SERVICE_ID,
-                TvContract.Channels.COLUMN_VIDEO_FORMAT};
+                TvContract.Channels.COLUMN_VIDEO_FORMAT, TvContract.Channels.COLUMN_TRANSPORT_STREAM_ID};
         try (Cursor c = context.getContentResolver().query(TvContract.Channels.CONTENT_URI, columns, null, null, null)) {
             while (c != null && c.moveToNext()) {
                 String type = text(c, 4);
                 if (TvContract.Channels.TYPE_PREVIEW.equals(type)) continue;   // rows of apps on the home screen
                 channels.add(new Channel(c.getLong(0), text(c, 1), text(c, 2), text(c, 3), type, text(c, 5),
                         c.getInt(6) == 1, c.getInt(7) == 1, c.getInt(8), c.getInt(9),
-                        text(c, 10).matches(".*(720|1080|2160|4320).*")));
+                        text(c, 10).matches(".*(720|1080|2160|4320).*"), c.getInt(11)));
             }
         }
         channels.sort(Channel.BY_NUMBER);
@@ -69,14 +69,24 @@ final class Catalog {
     static Map<Long, List<Programme>> guides(Context context, long now) {
         Map<Long, List<Programme>> guides = new HashMap<>();
         String[] columns = {TvContract.Programs.COLUMN_CHANNEL_ID, TvContract.Programs.COLUMN_TITLE,
-                TvContract.Programs.COLUMN_START_TIME_UTC_MILLIS, TvContract.Programs.COLUMN_END_TIME_UTC_MILLIS};
+                TvContract.Programs.COLUMN_START_TIME_UTC_MILLIS, TvContract.Programs.COLUMN_END_TIME_UTC_MILLIS,
+                TvContract.Programs.COLUMN_SHORT_DESCRIPTION, TvContract.Programs.COLUMN_LONG_DESCRIPTION};
         try (Cursor c = context.getContentResolver().query(TvContract.Programs.CONTENT_URI, columns, null, null, null)) {
             while (c != null && c.moveToNext()) {
                 if (c.getLong(3) <= now || c.getLong(2) > now + GUIDE_AHEAD) continue;
-                guides.computeIfAbsent(c.getLong(0), id -> new ArrayList<>()).add(new Programme(text(c, 1), c.getLong(2), c.getLong(3)));
+                guides.computeIfAbsent(c.getLong(0), id -> new ArrayList<>()).add(new Programme(text(c, 1), c.getLong(2), c.getLong(3),
+                        about(text(c, 1), text(c, 4), text(c, 5)), List.of()));
             }
         }
         return guides;
+    }
+
+    /** The longer text often begins with the shorter one, and that sometimes only repeats the title. */
+    static String about(String title, String brief, String full) {
+        brief = brief.trim();
+        full = full.trim();
+        if (full.isEmpty()) return brief.equalsIgnoreCase(title.trim()) ? "" : brief;
+        return brief.isEmpty() || brief.equalsIgnoreCase(title.trim()) || full.startsWith(brief) ? full : brief + " " + full;
     }
 
     /** The logo the TV keeps for the channel, or null: the broadcast itself usually carries none. */

@@ -46,7 +46,7 @@ final class Tile {
     static void draw(Paper paper,String name,String logo,float x,float y,float w,float h,float size) {
         float wide = paper.logo(logo);
         if (wide > 0) {
-            paper.box(x, y, w, h, 9, 0xFFFFFFFF, 0, 0);
+            paper.box(x, y, w, h, 9, paper.ground(logo), 0, 0);
             float tall = Math.min(h * .74f, w * .84f / wide);
             paper.picture(logo, x + (w - tall * wide) / 2, y + (h - tall) / 2, tall * wide, tall);
             return;

@@ -11,7 +11,6 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -20,26 +19,28 @@ import java.util.Set;
 
 /** The public guide, the names of sounds and the logos. */
 public class GuideTest {
-    private static final long MINUTE = 60_000, NOW = WebGuide.time("20261228090000 +0100");
+    private static final long MINUTE = 60_000, NOW = XmlGuide.time("20261228090000 +0100");
 
     private static String show(String channel, String start, String stop, String title) {
         return "<programme channel=\"" + channel + "\" start=\"" + start + " +0100\" stop=\"" + stop + " +0100\"><title lang=\"cs\">" + title
                 + "</title><title>Other</title><desc>Text</desc></programme>";
     }
 
-    private static GuideMemory read(String body, String... wanted) throws IOException {
-        return WebGuide.read(new ByteArrayInputStream(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv>" + body).getBytes(StandardCharsets.UTF_8)), Set.of(wanted), NOW);
+    private static Map<String, List<Programme>> read(String body, String... names) throws IOException {
+        XmlGuide.Wanted wanted = new XmlGuide.Wanted();
+        for (String name : names) wanted.add(Names.slug(name), name, "");
+        return XmlGuide.read(new ByteArrayInputStream(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv>" + body).getBytes(StandardCharsets.UTF_8)), wanted, NOW);
     }
 
     @Test
     public void thePublicGuideKeepsOurChannelsOnly() throws IOException {
-        GuideMemory guide = read(show("Nova.cz", "20261228080000", "20261228100000", "Zprávy &amp; počasí") + show("Nova.cz", "20261228050000", "20261228060000", "Over")
-                + show("Nova.cz", "20270105050000", "20270105060000", "Far") + show("Nova.cz", "odd", "20261228110000", "Odd")
+        Map<String, List<Programme>> guide = read(show("Nova.cz", "20261228080000", "20261228100000", "Zprávy &amp; počasí") + show("Nova.cz", "20261228050000", "20261228060000", "Over")
+                + show("Nova.cz", "20270125050000", "20270125060000", "Far") + show("Nova.cz", "odd", "20261228110000", "Odd")
                 + show("Nova.TV.cz", "20261228080000", "20261228100000", "Slovak") + show("ČT.:D.cz", "20261228080000", "20261228200000", "Pohádka")
-                + show("ČT.art.cz", "20261228200000", "20261228220000", "Koncert") + "</tv>", "nova", "ctdart");
-        assertEquals(Set.of("nova", "ctdart"), guide.all().keySet());
-        assertEquals(List.of(new Programme("Zprávy & počasí", NOW - 60 * MINUTE, NOW + 60 * MINUTE)), guide.of("nova"));
-        assertEquals("Koncert", guide.of("ctdart").get(1).title());
+                + show("ČT.art.cz", "20261228200000", "20261228220000", "Koncert") + "</tv>", "Nova", "ČT :D/art HD");
+        assertEquals(Set.of("nova", "ctdart"), guide.keySet());
+        assertEquals(List.of(new Programme("Zprávy & počasí", NOW - 60 * MINUTE, NOW + 60 * MINUTE, "Text", List.of())), guide.get("nova"));
+        assertEquals("Koncert", guide.get("ctdart").get(1).title());
     }
 
     @Test
@@ -111,21 +112,4 @@ public class GuideTest {
         assertEquals(List.of("Čeština, pro neslyšící"), Tracks.names(List.of(Tracks.of("cze ", 0, false, false, "", Map.of("key_HearingImpaired", "true"))), words, czech));
     }
 
-    /** With SOOVEE_GUIDE=the whole public file, unpacked: how much of ours it covers. */
-    @Test
-    public void theRealFile() throws IOException {
-        String path = System.getenv("SOOVEE_GUIDE");
-        org.junit.Assume.assumeTrue(path != null);
-        String[] ours = {"ct1", "ct2", "ct24", "ctsport", "ctdart", "novacinema", "nova", "tvnoe", "tvbarrandov", "barrandovkrimi", "kinobarrandov", "seznamcztv", "a11",
-                "spektrumhome", "warnertv", "hittv", "jojfamily", "csmystery", "primalove", "primazoom", "primamax", "prima", "primacool", "primakrimi", "prima1",
-                "cnnprimanews", "primastar", "primashow", "retromusictv", "ocko", "ockostar", "croradiozurnal", "crodvojka", "crovltava", "croradiowave", "croddur",
-                "croradiojunior", "croplus", "crojazz", "croradiozurnalsport", "cropohoda", "ukrajinskeradio", "radiodechovka", "ceskyimpuls", "radioimpuls", "rockzone1059"};
-        long begun = System.nanoTime();
-        GuideMemory guide = WebGuide.read(Files.newInputStream(new File(path).toPath()), Set.of(ours), NOW);
-        System.out.println("read in " + (System.nanoTime() - begun) / 1_000_000 + " ms, lines " + guide.lines().size());
-        for (String one : ours) {
-            List<Programme> found = guide.of(one);
-            System.out.println(one + " " + found.size() + (found.isEmpty() ? "" : " " + found.get(0).title() + ", hours " + (found.get(found.size() - 1).end() - NOW) / 3600_000));
-        }
-    }
 }

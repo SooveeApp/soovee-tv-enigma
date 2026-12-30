@@ -4,6 +4,7 @@ import android.view.KeyEvent;
 
 import java.net.InetAddress;
 import java.text.Normalizer;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -31,11 +32,28 @@ final class Hbbtv {
     private static final Pattern CT_NAME = Pattern.compile("^CT ?(\\d|SPORT|ART|:).*");
     private static final Pattern HEAD = Pattern.compile("(?i)<head(\\s[^>]*)?>");
 
+    /** What a station plays over the internet, opened by the address its own menu uses. */
+    record Online(String name, String detail, String url) { }
+
+    private static final String APPS = "http://dispatcher.hybridtv.cra.cz/apps/";
+    private static final Online[] NOVA_ONLINE = {new Online("TN Live", "zprávy živě", APPS + "nova/nova-tn-2024/index.html?sectionid=650"),
+            new Online("Nova Lady", "živě, nejdřív bývá reklama", APPS + "nova/nova-lady-player/index.html")};
+    private static final Online[] PRIMA_ONLINE = {new Online("Kanály Prima", "živě s účtem prima+",
+            APPS + "archiv/prima-plus/index.html?skiplogin=1&skipuserprofileselect=1&section=epg")};
+
     private Hbbtv() { }
+
+    /** Empty for the stations that play nothing there. */
+    static List<Online> online(Channel channel) {
+        if (channel.online()) return List.of();
+        if (page(channel) != ENTRY) return List.of();
+        String name = plain(channel.name());
+        return name.startsWith("NOVA") ? List.of(NOVA_ONLINE) : name.contains("PRIMA") ? List.of(PRIMA_ONLINE) : List.of();
+    }
 
     /** The page a channel opens by itself, or null. The tuner does not tell the address, so the known ones are here. */
     static String page(Channel channel) {
-        if (channel.kind() != Channel.Kind.TV) return null;
+        if (channel.online() || channel.kind() != Channel.Kind.TV) return null;
         String name = plain(channel.name());
         return CT_NAME.matcher(name).matches() ? CT : STATION.matcher(name).matches() ? ENTRY : null;
     }
@@ -44,6 +62,17 @@ final class Hbbtv {
      * The number the page is told. The crossing knows the stations by their older numbers and turns the present ones
      * away (Nova is 525 in the air and 513 there); a sister channel it does not know at all gets its main station.
      */
+    /** Television without a page known in advance, and every radio, opens what it broadcasts itself. */
+    static String address(Channel channel, String broadcast) {
+        String known = page(channel);
+        return channel.online() ? null : known != null ? known : address(broadcast);
+    }
+
+    /** A page that wants no more than its red button is waiting behind the programme. */
+    static boolean waiting(int groups) {
+        return (groups & ~RED) == 0;
+    }
+
     static int service(Channel channel) {
         if (page(channel) != ENTRY) return channel.service();
         String name = Names.slug(channel.name());

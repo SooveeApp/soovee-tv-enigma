@@ -18,7 +18,7 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Draws the {@link Stage} over the picture. One view, no list items to build: cheap for the TV's slow processor. */
+/** Draws the {@link NetworkStage} over the picture. One view, no list items to build: cheap for the TV's slow processor. */
 final class NetworkStageView extends View implements Paper {
     private final NetworkStage stage;
     private final Typeface font;
@@ -113,6 +113,7 @@ final class NetworkStageView extends View implements Paper {
     }
 
     @Override public float logo(String name) { Bitmap b=logos.get(name);return b==null?0:(float)b.getWidth()/b.getHeight(); }
+    @Override public int ground(String name) { return logos.ground(name); }
     @Override public void picture(String name,float x,float y,float w,float h) {Bitmap b=logos.get(name);if(b==null)return;spot.set(x,y,x+w,y+h);canvas.drawBitmap(b,null,spot,smooth); }
 
     @Override

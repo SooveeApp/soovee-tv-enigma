@@ -12,7 +12,7 @@ import java.util.Map;
  * and the information panel. Knows nothing of Android; answers a key with what the activity should do.
  */
 final class NetworkStage {
-    enum Page { CHANNELS, GUIDE, RADIOS, RECEIVER }
+    enum Page { CHANNELS, GUIDE, RADIOS, SETTINGS }
 
     enum Area { TABS, FILTER, ROWS }
     enum View { ALL, FAVOURITES, MULTIPLEXES }
@@ -47,7 +47,7 @@ final class NetworkStage {
     /** Where the small picture belongs, null when nothing plays there. The pages without a place for it keep it in a corner. */
     float[] window() {
         if (behind == null) return null;
-        return page == Page.RECEIVER || arranging != null ? ASIDE : page == Page.GUIDE ? ABOVE : BESIDE;
+        return page == Page.SETTINGS || arranging != null ? ASIDE : page == Page.GUIDE ? ABOVE : BESIDE;
     }
     Channel behind() { return behind; }
     /** Playing, large or small. */
@@ -92,15 +92,18 @@ final class NetworkStage {
     private Area area = Area.ROWS;
     private int row, side, filter, muxRow;
     private View view=View.ALL;
-    private String muxId="",media="",signal="",hbbtv="",regionKey="";
-    void region(String key){regionKey=key;}
+    private String muxId="",media="",signal="",hbbtv="";
+    private Regions regions=Regions.NONE;
+    void regions(Regions now){regions=now;}
     Channel byKey(String key){for(Channel c:catalogue)if(c.key().equals(key))return c;return null;}
-    private boolean hbbReady,holdCue;
+    private boolean hbbReady,holdCue,paged;
+    /** The radio's page is in front of the radio's screen. */
+    void paged(boolean on){paged=on;}
     boolean hbbHoldAvailable(){return playing!=null&&!covering()&&hbbReady;}
     void hbbHoldCue(boolean visible){holdCue=visible&&hbbHoldAvailable();}
     void hbbtv(String status,boolean ready){hbbtv=status;hbbReady=ready;}
     private List<NetworkCatalogue.Mux> multiplexes=Collections.emptyList();
-    private String sort="Pořadí přijímače";
+    private String sort=Say.it("původní", "original");
     View view(){return view;}
     String muxId(){return muxId;}
     void selection(View v,String id){view=v;filter=v.ordinal();muxId=id==null?"":id;row=0;area=Area.ROWS;aim();}
@@ -115,10 +118,10 @@ final class NetworkStage {
     private float scroll, drawn;
     private Over over = Over.NONE;
     private Channel playing;
-    private String note = "", typed = "", receiver = "Enigma2", bouquet = "", status = "";
-    void badge(String model,String group,String message){receiver=model;bouquet=group;status=message;}
+    private String note = "", typed = "", source = "", bouquet = "", status = "";
+    void badge(String model,String group,String message){source=model;bouquet=group;status=message;}
     void browse(boolean program){page=program?Page.GUIDE:Page.CHANNELS;area=Area.ROWS;if(program)aimGuide(System.currentTimeMillis());aim();}
-    void homeTab(){page=Page.RECEIVER;area=Area.ROWS;}
+    void homeTab(){page=Page.SETTINGS;area=Area.ROWS;}
     private Menu menu;
     private Arranging arranging;
     /** The shown list while one channel is carried through it. */
@@ -136,6 +139,14 @@ final class NetworkStage {
         if(playing==null?page==Page.RADIOS:playing.kind()==Channel.Kind.RADIO)return Rows.RADIOS;
         View shown=playing!=null?sideView:page==Page.CHANNELS?view:View.ALL;
         return shown==View.FAVOURITES?Rows.FAVOURITES:shown==View.MULTIPLEXES?Rows.MULTIPLEX:Rows.MAIN;
+    }
+    /** To the list that was put in order, from its beginning. */
+    private void list(Rows which){
+        View wanted=which==Rows.FAVOURITES?View.FAVOURITES:View.ALL;
+        if(playing!=null){sideView=wanted;sideMux="";side=0;over=Over.LIST;return;}
+        page=which==Rows.RADIOS?Page.RADIOS:Page.CHANNELS;
+        if(which!=Rows.RADIOS){view=wanted;filter=view.ordinal();muxId="";}
+        row=0;drawn=0;area=Area.ROWS;aim();
     }
     /** The channel comes off its place in the list on the screen and goes with the arrows until OK. */
     void lift(Channel channel){
@@ -174,7 +185,7 @@ final class NetworkStage {
     Menu menu(){return menu;}
     void menu(Menu open){menu=open;}
     void settings(List<Menu.Row> rows,String state){settings=rows;health=state;}
-    boolean isReceiverTab(){return playing==null&&page==Page.RECEIVER;}
+    boolean isSettingsTab(){return playing==null&&page==Page.SETTINGS;}
     boolean radiosOpen(){return playing==null&&page==Page.RADIOS;}
     List<Channel> radios(){return radios;}
     Channel focused(){List<Channel> list=playing!=null&&over==Over.LIST?sideRows():rows();int at=playing!=null&&over==Over.LIST?side:row;return at>=0&&at<list.size()?list.get(at):null;}
@@ -190,8 +201,8 @@ final class NetworkStage {
     /** After every reading: the selection stays on its channel wherever a scan has moved it. */
     void channels(List<Channel> all, List<String> chosen) {
         String selected = key(rows(), row), listed = key(sideRows(), side);
-        tv=NetworkCatalogue.mainTV(all,regionKey);
-        catalogue=new java.util.ArrayList<>(NetworkCatalogue.numberedViews(all,regionKey));
+        tv=NetworkCatalogue.mainTV(all,regions);
+        catalogue=new java.util.ArrayList<>(NetworkCatalogue.numberedViews(all,regions));
         int radio=0;
         for(int i=0;i<catalogue.size();i++)if(catalogue.get(i).kind()==Channel.Kind.RADIO)catalogue.set(i,catalogue.get(i).as(Integer.toString(++radio),catalogue.get(i).name()));
         if(put){lifted=null;put=false;}
@@ -324,8 +335,16 @@ final class NetworkStage {
 
     Act key(Keys.Key key, long now) {
         if (arranging != null) {
-            if (key == Keys.Key.BACK) arranging = null;
-            else if (arranging.key(key)) return new Act(Do.ARRANGED, null);
+            if (key == Keys.Key.BACK && !arranging.held()) {
+                // The numbers are kept as they are given; the list they made comes next.
+                Arranging cards = arranging;
+                arranging = null;
+                if (!cards.touched()) return NOTHING;
+                list(cards.rows());
+                return new Act(Do.VIEW_CHANGED, null);
+            }
+            if (key == Keys.Key.MENU) key = Keys.Key.HOLD;
+            if (arranging.key(key)) return new Act(Do.ARRANGED, null);
             return NOTHING;
         }
         if (lifted != null) return carrying(key);
@@ -412,10 +431,10 @@ final class NetworkStage {
         boolean muxPage=page==Page.CHANNELS&&view==View.MULTIPLEXES&&muxId.isEmpty();
         if(key==Keys.Key.GUIDE){aside=false;page=Page.GUIDE;area=Area.ROWS;aimGuide(now);return NOTHING;}
         if(key==Keys.Key.LAST)return tune(watched);
-        if(key==Keys.Key.MENU){if(page==Page.RECEIVER)return NOTHING;return new Act(Do.MANAGE,null);}
-        if(page==Page.RECEIVER&&area==Area.ROWS&&key!=Keys.Key.BACK)return inSettings(key);
+        if(key==Keys.Key.MENU){if(page==Page.SETTINGS)return NOTHING;return new Act(Do.MANAGE,null);}
+        if(page==Page.SETTINGS&&area==Area.ROWS&&key!=Keys.Key.BACK)return inSettings(key);
         if(key==Keys.Key.BACK){
-            if(page==Page.RECEIVER){page=Page.CHANNELS;area=Area.ROWS;row=0;aim();return NOTHING;}
+            if(page==Page.SETTINGS){page=Page.CHANNELS;area=Area.ROWS;row=0;aim();return NOTHING;}
             if(area==Area.TABS)return new Act(Do.EXIT,null);
             if(page==Page.CHANNELS&&view==View.MULTIPLEXES&&!muxId.isEmpty()&&area==Area.ROWS){muxId="";row=0;aim();return new Act(Do.VIEW_CHANGED,null);}
             area=area==Area.ROWS&&page==Page.CHANNELS?Area.FILTER:Area.TABS;aim();return NOTHING;
@@ -423,7 +442,7 @@ final class NetworkStage {
         if(area==Area.TABS){
             if(key==Keys.Key.LEFT||key==Keys.Key.RIGHT){
                 int next=page.ordinal()+(key==Keys.Key.RIGHT?1:-1);if(next<0||next>=Page.values().length)return NOTHING;
-                page=Page.values()[next];row=0;drawn=0;returning=false;aside=false;if(behind!=null&&page!=Page.RECEIVER)row=place(rows(),behind.key(),0);if(page==Page.GUIDE)aimGuide(now);
+                page=Page.values()[next];row=0;drawn=0;returning=false;aside=false;if(behind!=null&&page!=Page.SETTINGS)row=place(rows(),behind.key(),0);if(page==Page.GUIDE)aimGuide(now);
             }else if(key==Keys.Key.DOWN||key==Keys.Key.OK){
                 area=page==Page.CHANNELS?Area.FILTER:Area.ROWS;
             }
@@ -531,13 +550,13 @@ final class NetworkStage {
             arranging.draw(p);
         } else if (playing == null) {
             if (page == Page.GUIDE) guide(p, now);
-            else if(page==Page.RECEIVER)settings(p);
+            else if(page==Page.SETTINGS)settings(p);
             else page(p, now);
             top(p, now);
         } else {
             boolean radio = playing.kind() == Channel.Kind.RADIO;
             if (radio && over == Over.LIST && menu == null && about == null) Tile.draw(p, playing.name(), playing.key(), 535, 150, 240, 130, 40);
-            else if (radio) radio(p, now);
+            else if (radio && (!paged || menu != null || about != null)) radio(p, now);
             if (radio && over != Over.LIST) { }
             else if (menu != null || about != null) p.scrim(0, 270, 960, 270);
             else if (over == Over.INFO) info(p, now);
@@ -557,8 +576,8 @@ final class NetworkStage {
         float x=648,y=28,w=272;
         p.box(x,y,w,64,10,0xF3111727,0x90FFFFFF,1);
         p.box(x+13,y+13,12,12,6,0xFFF13F4B,0,0);
-        p.text("HbbTV · dlouhý stisk ✓",x+33,y+24,14,850,WHITE,w-42);
-        p.text("Uvolněte OK, otevře se nabídka stanice.",x+13,y+44,11,650,SUB,w-26);
+        p.text(Say.it("HbbTV · dlouhý stisk ✓", "HbbTV · long press ✓"),x+33,y+24,14,850,WHITE,w-42);
+        p.text(Say.it("Uvolněte OK, otevře se nabídka stanice.", "Let OK go to open the station's page."),x+13,y+44,11,650,SUB,w-26);
         p.box(x+13,y+53,w-26,3,1.5f,0xFFF13F4B,0,0);
     }
 
@@ -566,7 +585,7 @@ final class NetworkStage {
         p.text("soovee", 40, 43, 17, 800, 0xFFD4DFE8, 0);
         p.text("TV", 42 + p.width("soovee", 17, 800), 43, 17, 800, SKY, 0);
         float x = 170;
-        String[] names = {words.channels(), words.guide(), words.radios(), "Nastavení"};
+        String[] names = {words.channels(), words.guide(), words.radios(), Say.it("Nastavení", "Settings")};
         for (int i = 0; i < names.length; i++) {
             boolean on = page.ordinal() == i, focus = on && area == Area.TABS;
             float w = p.width(names[i], 14, on ? 800 : 600);
@@ -606,7 +625,7 @@ final class NetworkStage {
             Tile.draw(p, behind.name(), behind.key(), at[0] + at[2] / 2 - 80, at[1] + at[3] / 2 - 38, 160, 86, 28);
         }
         p.box(at[0] - 1, at[1] - 1, at[2] + 2, at[3] + 2, 2, 0, 0x5C77D6E8, 1);
-        String text = note.isEmpty() ? "HRAJE  ·  " + behind.name() : note;
+        String text = note.isEmpty() ? Say.it("HRAJE  ·  ", "PLAYING  ·  ") + behind.name() : note;
         float w = Math.min(at[2] - 24, p.width(text, 9.5f, 750) + 46);
         p.box(at[0] + 12, at[1] + 12, w, 20, 10, 0xC8050A12, 0, 0);
         p.box(at[0] + 22, at[1] + 19, 6, 6, 3, SKY, 0, 0);
@@ -619,14 +638,20 @@ final class NetworkStage {
         thinProgress(p, at[0] + 12, base - 7, at[2] - 24, on.progress(now), 2);
     }
 
-    // Settings: everything about the picture, the channels and the receiver on one page, with what is set now
+    // Settings: everything about the picture, the channels and where they come from on one page, with what is set now
 
     private static final float CARD_WIDE = 285, CARD_TALL = 58;
 
+    /** A section each; what is over three goes under the shortest of them. */
     private List<List<Menu.Row>> columns() {
-        java.util.Map<String, List<Menu.Row>> columns = new java.util.LinkedHashMap<>();
-        for (Menu.Row row : settings) columns.computeIfAbsent(row.section(), name -> new java.util.ArrayList<>()).add(row);
-        return new java.util.ArrayList<>(columns.values());
+        java.util.Map<String, List<Menu.Row>> sections = new java.util.LinkedHashMap<>();
+        for (Menu.Row row : settings) sections.computeIfAbsent(row.section(), name -> new java.util.ArrayList<>()).add(row);
+        List<List<Menu.Row>> columns = new java.util.ArrayList<>();
+        for (List<Menu.Row> section : sections.values()) {
+            if (columns.size() < 3) columns.add(section);
+            else java.util.Collections.min(columns, java.util.Comparator.comparingInt(List::size)).addAll(section);
+        }
+        return columns;
     }
 
     private Act inSettings(Keys.Key key) {
@@ -650,9 +675,11 @@ final class NetworkStage {
         List<List<Menu.Row>> columns = columns();
         for (int c = 0; c < columns.size(); c++) {
             float x = 40 + c * (CARD_WIDE + 12.5f), y = 112;
-            p.text(columns.get(c).get(0).section(), x + 2, 99, 11, 800, SKY, CARD_WIDE);
             for (int i = 0; i < columns.get(c).size(); i++, y += CARD_TALL + 8) {
                 Menu.Row row = columns.get(c).get(i);
+                boolean first = i == 0 || !row.section().equals(columns.get(c).get(i - 1).section());
+                if (first && i > 0) y += 25;
+                if (first) p.text(row.section(), x + 2, y - 13, 11, 800, SKY, CARD_WIDE);
                 boolean focus = area == Area.ROWS && c == column && i == cell;
                 glass(p, x, y, CARD_WIDE, CARD_TALL, 14, focus, 0x12FFFFFF);
                 float wide = CARD_WIDE - (row.mark() == Menu.Mark.NONE ? 32 : 72);
@@ -663,9 +690,9 @@ final class NetworkStage {
         }
         p.box(40, 459, 880, 46, 14, 0x12FFFFFF, 0x14FFFFFF, 1);
         p.box(58, 478, 8, 8, 4, 0xFF81E5B2, 0, 0);
-        p.text(receiver, 76, 487, 14, 700, WHITE, 180);
+        p.text(source, 76, 487, 14, 700, WHITE, 180);
         p.text(health, 270, 487, 12, 550, SOFT, 632);
-        p.text("OK otevřít nebo přepnout  ·  Zpět na kanály", 40, 526, 11, 500, SOFT, 880);
+        p.text(Say.it("OK otevřít nebo přepnout  ·  Zpět na kanály", "OK open or switch  ·  Back to channels"), 40, 526, 11, 500, SOFT, 880);
     }
 
     private void page(Paper p, long now) {
@@ -674,7 +701,7 @@ final class NetworkStage {
         panel(p, 40, 70, 500, 436);
         float x = 60;
         if (channels) {
-            String[] tabs = {"Všechny " + tv.size(), "Oblíbené " + favourites.size(), view == View.MULTIPLEXES && !muxId.isEmpty() ? NetworkCatalogue.muxLabel(muxId).split(" · ")[0] : "Multiplexy", "Řazení"};
+            String[] tabs = {Say.it("Všechny ", "All ") + tv.size(), Say.it("Oblíbené ", "Favourites ") + favourites.size(), view == View.MULTIPLEXES && !muxId.isEmpty() ? NetworkCatalogue.muxLabel(muxId).split(" · ")[0] : Say.it("Multiplexy", "Multiplexes"), Say.it("Řazení", "Order")};
             for (int i = 0; i < tabs.length; i++) {
                 boolean on = i == view.ordinal(), focus = area == Area.FILTER && filter == i;
                 float w = p.width(tabs[i], 11.5f, 750);
@@ -684,29 +711,29 @@ final class NetworkStage {
                 x += w + 26;
             }
             p.text(sort, 520 - p.width(sort, 10, 600), 94, 10, 600, SUB, 0);
-        } else p.text("Živá rádia  ·  " + radios.size(), x, 94, 11.5f, 750, WHITE, 0);
+        } else p.text(Say.it("Živá rádia  ·  ", "Live radios  ·  ") + radios.size(), x, 94, 11.5f, 750, WHITE, 0);
         p.box(60, 106, 460, .5f, 0, LINE, 0, 0);
 
         Channel focused = muxPage ? null : row < list.size() ? list.get(row) : null;
         picture(p, BESIDE, focused, now);
         if (muxPage) {
-            if (multiplexes.isEmpty()) p.text("Přijímač neposkytl identitu multiplexu.", 60, 145, 14, 600, WHITE, 460);
+            if (multiplexes.isEmpty()) p.text(Say.it("Multiplexy stanic nejsou známé.", "The multiplexes are not known."), 60, 145, 14, 600, WHITE, 460);
             int start = Math.max(0, Math.min(muxRow - 3, multiplexes.size() - 7));
             for (int i = start; i < Math.min(multiplexes.size(), start + 7); i++) {
                 NetworkCatalogue.Mux mux = multiplexes.get(i);
                 float y = FIRST + (i - start) * ROW;
                 if (area == Area.ROWS && muxRow == i) selected(p, 40, y, 500, ROW - 1);
                 p.text(mux.label().split(" · ")[0], 60, y + 23, 14, 750, WHITE, 440);
-                p.text(mux.stations().size() + " stanic", 60, y + 40, 10.5f, 600, SUB, 440);
+                p.text(mux.stations().size() + Say.it(" stanic", " stations"), 60, y + 40, 10.5f, 600, SUB, 440);
             }
-            hint(p, "↑ ↓ multiplex  ·  OK otevřít  ·  Zpět volby seznamu");
+            hint(p, Say.it("↑ ↓ multiplex  ·  OK otevřít  ·  Zpět volby seznamu", "↑ ↓ multiplex  ·  OK open  ·  Back to options"));
             return;
         }
         if (list.isEmpty()) {
             boolean own = channels && view == View.FAVOURITES;
-            p.text(own ? "Zatím žádné oblíbené stanice." : loaded ? "Žádné stanice v tomto seznamu." : words.loading(), 60, 145, 15, 750, WHITE, 460);
-            if (own) lines.draw(p, "Ve Všech podržte na stanici OK a přidejte si vlastní oblíbené.", 60, 168, 11.5f, 460, 0, 2, SUB);
-            hint(p, "↑ volby seznamu  ·  ← → výběr  ·  OK potvrdit");
+            p.text(own ? Say.it("Zatím žádné oblíbené stanice.", "No favourite stations yet.") : loaded ? Say.it("Žádné stanice v tomto seznamu.", "No stations in this list.") : words.loading(), 60, 145, 15, 750, WHITE, 460);
+            if (own) lines.draw(p, Say.it("Ve Všech podržte na stanici OK a přidejte si vlastní oblíbené.", "Hold OK on a station under All to add it."), 60, 168, 11.5f, 460, 0, 2, SUB);
+            hint(p, Say.it("↑ volby seznamu  ·  ← → výběr  ·  OK potvrdit", "↑ options  ·  ← → choose  ·  OK confirm"));
             return;
         }
         p.clip(40, FIRST - 1, 500, SEEN + 2);
@@ -724,8 +751,8 @@ final class NetworkStage {
             p.box(533, FIRST + (SEEN - tall) * Math.min(1, drawn / (all - SEEN)), 3, tall, 1.5f, 0x80FFFFFF, 0, 0);
         }
         details(p, focused, now);
-        hint(p, lifted != null ? "↑ ↓ posouvat  ·  ← → o pět  ·  číslo na dané místo  ·  OK položit  ·  Zpět vrátit"
-                : "OK přehrát  ·  ← o pořadu  ·  " + (channels ? "→ program  ·  " : "") + "podržet OK upravit" + (channels ? "  ·  ↑ volby seznamu" : ""));
+        hint(p, lifted != null ? Say.it("↑ ↓ posouvat  ·  ← → o pět  ·  číslo na dané místo  ·  OK položit  ·  Zpět vrátit", "↑ ↓ move  ·  ← → by five  ·  number for a place  ·  OK put down  ·  Back undo")
+                : Say.it("OK přehrát  ·  ← o pořadu  ·  ", "OK play  ·  ← about  ·  ") + (channels ? Say.it("→ program  ·  ", "→ guide  ·  ") : "") + Say.it("podržet OK upravit", "hold OK to edit") + (channels ? Say.it("  ·  ↑ volby seznamu", "  ·  ↑ options") : ""));
     }
 
     private static void hint(Paper p, String keys) {
@@ -742,7 +769,10 @@ final class NetworkStage {
         Programme on = Programme.now(guide(channel), now);
         boolean live = plays != null && plays.key().equals(channel.key());
         if (live) p.box(168, y + 32, 6, 6, 3, SKY, 0, 0);
-        p.text(channel.name(), live ? 180 : 168, y + 39, 10.5f, 600, live ? SKY : focus ? 0xFFD4DFE8 : SUB, 235);
+        float from = live ? 180 : 168;
+        p.text(channel.name(), from, y + 39, 10.5f, 600, live ? SKY : focus ? 0xFFD4DFE8 : SUB, 175);
+        String mux = NetworkCatalogue.muxName(channel);
+        if (!mux.isEmpty()) p.text("·  " + mux, from + Math.min(175, p.width(channel.name(), 10.5f, 600)) + 6, y + 39, 10.5f, 600, SUB, 80);
         if (on == null) {
             p.text(words.noProgramme(), 168, y + 23, 13, 600, SUB, 250);
             return;
@@ -759,7 +789,8 @@ final class NetworkStage {
         if (channel == null) return;
         List<Programme> guide = guide(channel);
         Programme on = Programme.now(guide, now), next = Programme.next(guide, now);
-        p.text("PRÁVĚ NA " + channel.name().toUpperCase(java.util.Locale.ROOT), 562, 300, 9.5f, 800, SKY, 356);
+        String mux = NetworkCatalogue.muxName(channel);
+        p.text(Say.it("PRÁVĚ NA ", "NOW ON ") + channel.name().toUpperCase(java.util.Locale.ROOT) + (mux.isEmpty() ? "" : "  ·  " + mux), 562, 300, 9.5f, 800, SKY, 356);
         p.text(on == null ? words.noProgramme() : on.title(), 562, 326, on == null ? 15 : 20, 800, on == null ? SUB : WHITE, 358);
         if (on != null) {
             timing(p, on, 562, 346, 358, now);
@@ -768,7 +799,7 @@ final class NetworkStage {
         }
         if (next == null) return;
         p.box(562, 444, 358, .5f, 0, LINE, 0, 0);
-        p.text("POTOM", 562, 463, 9.5f, 800, SKY, 0);
+        p.text(Say.it("POTOM", "NEXT"), 562, 463, 9.5f, 800, SKY, 0);
         p.text(at(next.start()), 562, 485, 12, 700, SUB, 0);
         p.text(next.title(), 606, 485, 13, 750, WHITE, 312);
     }
@@ -784,20 +815,20 @@ final class NetworkStage {
         List<Programme> guide = guide(playing);
         Programme on = Programme.now(guide, now), next = Programme.next(guide, now);
         p.text(playing.name(), 330, 112, 17, 800, WHITE, 582);
-        String mux = NetworkCatalogue.mux(playing.key());
-        p.text("rádio " + stationNumber(playing) + (mux.isEmpty() ? "" : "  ·  " + NetworkCatalogue.muxLabel(mux).split(" · ")[0]) + (note.isEmpty() ? "" : "  ·  " + note), 330, 131, 11, 600, note.isEmpty() ? SUB : SKY, 582);
-        p.text("PRÁVĚ VYSÍLÁ", 330, 170, 9.5f, 800, SKY, 0);
+        String mux = NetworkCatalogue.mux(playing);
+        p.text(Say.it("rádio ", "radio ") + stationNumber(playing) + (mux.isEmpty() ? "" : "  ·  " + NetworkCatalogue.muxLabel(mux).split(" · ")[0]) + (note.isEmpty() ? "" : "  ·  " + note), 330, 131, 11, 600, note.isEmpty() ? SUB : SKY, 582);
+        p.text(Say.it("PRÁVĚ VYSÍLÁ", "ON NOW"), 330, 170, 9.5f, 800, SKY, 0);
         p.text(on == null ? words.noProgramme() : on.title(), 330, 202, on == null ? 20 : 27, 800, WHITE, 582);
         if (on != null) {
             timing(p, on, 330, 227, 582, now);
             lines.draw(p, on.text(), 330, 254, 12.5f, 580, 0, 4, 0xFFD4DFE8);
         }
         if (next != null) {
-            p.text("POTOM", 330, 338, 9.5f, 800, SKY, 0);
+            p.text(Say.it("POTOM", "NEXT"), 330, 338, 9.5f, 800, SKY, 0);
             p.text(at(next.start()) + "  ·  " + next.title(), 380, 338, 12.5f, 700, WHITE, 532);
         }
         panel(p, 48, 376, 864, 112);
-        p.text("RÁDIA", 68, 397, 9.5f, 800, SKY, 0);
+        p.text(Say.it("RÁDIA", "RADIOS"), 68, 397, 9.5f, 800, SKY, 0);
         int at = Channel.find(radios, playing.key()), first = Math.max(0, Math.min(at - 3, radios.size() - 7));
         for (int i = first; i < Math.min(radios.size(), first + 7); i++) {
             Channel one = radios.get(i);
@@ -807,7 +838,7 @@ final class NetworkStage {
             float w = Math.min(108, p.width(one.name(), 9.5f, 650));
             p.text(one.name(), x + 55 - w / 2, 471, 9.5f, 650, i == at ? WHITE : SUB, 109);
         }
-        p.text("↑ ↓ nebo CH ± další rádio  ·  ← o pořadu  ·  OK seznam rádií  ·  Zpět do seznamu", 48, 512, 10.5f, 600, SUB, 864);
+        p.text(Say.it("↑ ↓ nebo CH ± další rádio  ·  ← o pořadu  ·  OK seznam rádií  ·  Zpět do seznamu", "↑ ↓ or CH ± another radio  ·  ← about  ·  OK list of radios  ·  Back to the list") + (hbbReady ? Say.it("  ·  podrž OK · HbbTV", "  ·  hold OK · HbbTV") : ""), 48, 512, 10.5f, 600, SUB, 864);
     }
 
     private static final int SKY=0xFF72D6EC, SUB=0xFFADC0CD, LINE=0x60536572;
@@ -827,7 +858,7 @@ final class NetworkStage {
         String n=stationNumber(c);p.text(n,70-p.width(n,12.5f,800),y+33,12.5f,800,focus?SKY:SUB,0);
         Tile.draw(p,c.name(),c.key(),78.5f,y+14,47,29,10);
         Programme on=Programme.now(guide(c),now);
-        p.text(c.name(),133.5f,y+20,10,650,focus?SKY:SUB,210);
+        String mux=NetworkCatalogue.muxName(c);p.text(c.name()+(mux.isEmpty()?"":"  ·  "+mux),133.5f,y+20,10,650,focus?SKY:SUB,210);
         p.text(on==null?words.noProgramme():on.title(),133.5f,y+37,13,800,WHITE,210);
         if(on!=null)thinProgress(p,133.5f,y+45,160,on.progress(now),1.5f);
     }
@@ -849,16 +880,16 @@ final class NetworkStage {
         p.box(28,29,327.5f,482,12,0xEA0B111B,0x38A8C0D4,.7f);
         boolean radio=playing.kind()==Channel.Kind.RADIO;
         p.text(radio?words.radios():words.channels(),48,72,22.5f,850,WHITE,288);
-        String count=radio?radios.size()+" rádií":tv.size()+" TV služeb";
-        p.text(count+" · "+receiver+(!sideMux.isEmpty()&&!radio?" · "+NetworkCatalogue.muxLabel(sideMux).split(" · ")[0]:""),48,94,10.5f,600,SUB,287);
+        String count=radio?radios.size()+Say.it(" rádií", " radios"):tv.size()+Say.it(" TV služeb", " channels");
+        p.text(count+" · "+source+(!sideMux.isEmpty()&&!radio?" · "+NetworkCatalogue.muxLabel(sideMux).split(" · ")[0]:""),48,94,10.5f,600,SUB,287);
         if(!radio){
-            String[] tabs={"Všechny","Oblíbené","Multiplexy"};float x=48;
+            String[] tabs={Say.it("Všechny", "All"),Say.it("Oblíbené", "Favourites"),Say.it("Multiplexy", "Multiplexes")};float x=48;
             for(int i=0;i<tabs.length;i++){
                 float w=p.width(tabs[i],11.5f,750);boolean selected=sideView.ordinal()==i;
                 p.text(tabs[i],x,124,11.5f,750,selected?WHITE:SUB,0);
                 if(selected)p.box(x,134.5f,w,2,0,SKY,0,0);x+=w+14;
             }
-        }else p.text("Živé rádio",48,124,11.5f,750,SKY,280);
+        }else p.text(Say.it("Živé rádio", "Live radio"),48,124,11.5f,750,SKY,280);
         p.box(48,136.5f,287.5f,.5f,0,LINE,0,0);
         if(sideMuxList()){
             int first=Math.max(0,Math.min(sideMuxRow-2,multiplexes.size()-SIDE_ROWS));
@@ -866,10 +897,10 @@ final class NetworkStage {
                 var m=multiplexes.get(i);float y=145+(i-first)*56;boolean focus=i==sideMuxRow;
                 if(focus){p.box(28,y,327.5f,56,0,0xD91B3444,0x5C77D6E8,1);p.box(28,y,2.5f,56,0,SKY,0,0);}
                 p.text(m.label(),48,y+23,14,800,focus?WHITE:SUB,288);
-                p.text(m.stations().size()+" služeb · OK otevřít",48,y+42,11,600,SUB,288);
+                p.text(m.stations().size()+Say.it(" služeb · OK otevřít", " services · OK open"),48,y+42,11,600,SUB,288);
                 p.box(28,y+55.5f,327.5f,.5f,0,LINE,0,0);
             }
-            if(multiplexes.isEmpty())p.text("Žádné multiplexy",48,167,13,700,WHITE,280);
+            if(multiplexes.isEmpty())p.text(Say.it("Žádné multiplexy", "No multiplexes"),48,167,13,700,WHITE,280);
         }else{
             List<Channel> list=sideRows();
             int first=Math.max(0,Math.min(side-SIDE_ROWS/2+1,list.size()-SIDE_ROWS));
@@ -877,20 +908,20 @@ final class NetworkStage {
                 if(lifted==null)drawerRow(p,145+56*(i-first),list.get(i),i==side,now);
                 else {drawerRow(p,145+56*(i-first),list.get(i).as(Integer.toString(i+1),list.get(i).name()),i==side,now);if(i==side)held(p,30,145+56*(i-first),323,55,0);}
             }
-            if(list.isEmpty()){p.text("Zatím žádné stanice",48,167,13,700,WHITE,280);p.text(sideView==View.FAVOURITES?"Ve Všech stanicích podržte OK a přidejte oblíbené.":"← → změnit seznam",48,186,11,600,SUB,280);}
+            if(list.isEmpty()){p.text(Say.it("Zatím žádné stanice", "No stations yet"),48,167,13,700,WHITE,280);p.text(sideView==View.FAVOURITES?Say.it("Ve Všech stanicích podržte OK a přidejte oblíbené.", "Hold OK on a station under All to add it."):Say.it("← → změnit seznam", "← → change the list"),48,186,11,600,SUB,280);}
         }
-        String foot=lifted!=null?"↑ ↓ posouvat · OK položit · Zpět vrátit":sideMuxList()?"OK otevřít · ← → seznam":!sideMux.isEmpty()?NetworkCatalogue.muxLabel(sideMux)+" · Zpět – multiplexy":"OK přehrát · podrž OK upravit · ← → seznam";
+        String foot=lifted!=null?Say.it("↑ ↓ posouvat · OK položit · Zpět vrátit", "↑ ↓ move · OK put down · Back undo"):sideMuxList()?Say.it("OK otevřít · ← → seznam", "OK open · ← → list"):!sideMux.isEmpty()?NetworkCatalogue.muxLabel(sideMux)+Say.it(" · Zpět – multiplexy", " · Back – multiplexes"):Say.it("OK přehrát · podrž OK upravit · ← → seznam", "OK play · hold OK to edit · ← → list");
         p.text(foot,47,496,10,650,SUB,296);
         // Keep the live station (not the browsed highlight) as the source for this panel.
         p.box(395,389.5f,517,.5f,0,0x608DA1AA,0,0);
         Programme on=Programme.now(guide(playing),now),next=Programme.next(guide(playing),now);
-        p.text(playing.name()+" · "+stationNumber(playing)+"  /  PRÁVĚ VYSÍLÁME",395,418,10,800,0xFFE7F2F7,517);
+        p.text(playing.name()+" · "+stationNumber(playing)+Say.it("  /  PRÁVĚ VYSÍLÁME", "  /  ON NOW"),395,418,10,800,0xFFE7F2F7,517);
         p.text(on==null?words.noProgramme():on.title(),395,446,21.5f,800,WHITE,517);
         timing(p,on,395,472,460,now);
-        String later=next==null?"Následující pořad není k dispozici":"Potom "+at(next.start())+" · "+next.title();
+        String later=next==null?Say.it("Následující pořad není k dispozici", "Nothing known about what follows"):Say.it("Potom ", "Next ")+at(next.start())+" · "+next.title();
         p.text(later,395,499,11.5f,650,0xFFD4DFE8,402);
         p.box(809.5f,485,41,20,3.5f,0x0905090D,0x90AEBAC3,.5f);
-        p.text("ZPĚT",815,499,11,850,WHITE,0);p.text(!radio&&!sideMux.isEmpty()?"Multiplexy":"Živý obraz",857,499,10.5f,750,WHITE,55);
+        p.text(Say.it("ZPĚT", "BACK"),815,499,11,850,WHITE,0);p.text(!radio&&!sideMux.isEmpty()?Say.it("Multiplexy", "Multiplexes"):Say.it("Živý obraz", "Picture"),857,499,10.5f,750,WHITE,55);
     }
     private void info(Paper p,long now){
         p.scrim(0,270,960,270);playbackTop(p,now,true);
@@ -901,35 +932,35 @@ final class NetworkStage {
         if(p.width(clean,9.5f,650)<=58)p.text(clean,116,448,9.5f,650,SUB,58);
         else{List<String> lines=Tile.lines(clean);if(lines.size()==2){p.text(lines.get(0),116,445,9,650,SUB,58);p.text(lines.get(1),116,456,9,650,SUB,58);}else p.text(clean,116,448,8.5f,650,SUB,58);}
         p.box(177.5f,404,.5f,57.5f,0,LINE,0,0);
-        p.text("PRÁVĚ VYSÍLÁME",201,401,11,850,SKY,430);
+        p.text(Say.it("PRÁVĚ VYSÍLÁME", "ON NOW"),201,401,11,850,SKY,430);
         p.text(on==null?words.noProgramme():on.title(),201,432,23.5f,800,WHITE,430);
         timing(p,on,201,458,429,now);
         p.box(652.5f,399.5f,.5f,62,0,LINE,0,0);
-        p.text(next==null?"NÁSLEDUJE":"NÁSLEDUJE · "+at(next.start()),667.5f,411,11,850,SUB,245);
+        p.text(next==null?Say.it("NÁSLEDUJE", "NEXT"):Say.it("NÁSLEDUJE · ", "NEXT · ")+at(next.start()),667.5f,411,11,850,SUB,245);
         p.text(next==null?words.noProgramme():next.title(),667.5f,436,17.5f,800,WHITE,245);
         if(next!=null)p.text(duration(next),667.5f,457,11,600,SUB,245);
         if(!note.isEmpty())p.text(note,201,475,10,700,SKY,429);
         p.box(48,478,864,.5f,0,0x60AEBAC3,0,0);
         // Raw selected-format facts only. Secondary line keeps tuner identity and BER even when the main row is long.
-        String shown=media.isEmpty()?"Formát zatím neznámý":media.replace("HEVC / H.265","HEVC").replace("H.264 / AVC","H.264").replace("fps neznámé","fps —").replace("  |  ","  ·  ").replace("×"," × ");
+        String shown=media.isEmpty()?Say.it("Formát zatím neznámý", "Format not known yet"):media.replace("HEVC / H.265","HEVC").replace("H.264 / AVC","H.264").replace(Say.it("fps neznámé", "fps unknown"),"fps —").replace("  |  ","  ·  ").replace("×"," × ");
         String mux="",snr="";
         for(String fact:signal.split(" · ")){if(fact.startsWith("MUX ")||fact.startsWith("Multiplex "))mux=fact;if(fact.startsWith("SNR "))snr=fact;}
         String summary=shown+(snr.isEmpty()?"":"  ·  "+snr)+(mux.isEmpty()?"":"  ·  "+mux);
         float metaSize=p.width(summary,11.5f,650)>565?10.5f:11.5f;
         p.text(summary,48,501,metaSize,650,0xFFD4DFE8,565);
-        p.text(signal.isEmpty()?"Signál neověřen":signal,48,518,9.5f,600,SUB,565);
+        p.text(signal.isEmpty()?Say.it("Signál neověřen", "Signal not checked"):signal,48,518,9.5f,600,SUB,565);
         float ax=637;
         if(hbbReady){p.box(ax,493,7.5f,7.5f,4,0xFFF13F4B,0,0);p.text("HbbTV",ax+12,501,11,800,WHITE,0);ax+=68;}
         else {p.text("HbbTV —",ax,501,10,600,SUB,63);ax+=68;}
         p.box(ax,487,28,20,3.5f,0x0905090D,0x90AEBAC3,.5f);
         p.text("OK",ax+6,501,11,850,WHITE,0);p.text(words.channels(),ax+32,501,11,750,WHITE,53);
-        p.text("› Zvuk / titulky",833,501,11,750,WHITE,79);
-        p.text(hbbReady?"← O pořadu  /  podrž OK · HbbTV  /  CH ±":"← O pořadu  /  CH ± nebo ↑ ↓ přepnout",637,518,9.5f,600,SUB,275);
+        p.text(Say.it("› Zvuk / titulky", "› Sound / subs"),833,501,11,750,WHITE,79);
+        p.text(hbbReady?Say.it("← O pořadu  /  podrž OK · HbbTV  /  CH ±", "← About  /  hold OK · HbbTV  /  CH ±"):Say.it("← O pořadu  /  CH ± nebo ↑ ↓ přepnout", "← About  /  CH ± or ↑ ↓ to change"),637,518,9.5f,600,SUB,275);
     }
 
     private void guide(Paper p, long now) {
         if (tv.isEmpty()) {
-            p.text(loaded ? "Žádné stanice v tomto seznamu." : words.loading(), 60, 145, 15, 750, WHITE, 460);
+            p.text(loaded ? Say.it("Žádné stanice v tomto seznamu.", "No stations in this list.") : words.loading(), 60, 145, 15, 750, WHITE, 460);
             return;
         }
         Channel focused = tv.get(row);
@@ -937,13 +968,13 @@ final class NetworkStage {
         boolean known = !cell.title().isEmpty();
         panel(p, 40, 70, 520, 190);
         String day = About.day(known ? cell.start() : time, now, zone);
-        p.text((focused.name() + "  ·  " + (day.isEmpty() ? "dnes" : day) + (known ? " " + span(cell) : "")).toUpperCase(java.util.Locale.ROOT), 60, 95, 9.5f, 800, SKY, 480);
+        p.text((focused.name() + "  ·  " + (day.isEmpty() ? Say.it("dnes", "today") : day) + (known ? " " + span(cell) : "")).toUpperCase(java.util.Locale.ROOT), 60, 95, 9.5f, 800, SKY, 480);
         p.text(known ? cell.title() : words.noProgramme(), 60, 122, 21, 800, WHITE, 480);
         if (known) {
             About.facts(p, cell, 60, 132, 540);
             lines.draw(p, cell.text(), 60, 172, 11.5f, 480, 0, 4, 0xFFD4DFE8);
             boolean running = cell.start() <= now;
-            p.text(running ? "OK pustit" + (cell.text().isEmpty() ? "" : "  ·  podržet OK celý popis") : "OK celý popis a další pořady", 60, 248, 10, 650, SUB, 480);
+            p.text(running ? Say.it("OK pustit", "OK play") + (cell.text().isEmpty() ? "" : Say.it("  ·  podržet OK celý popis", "  ·  hold OK for all of it")) : Say.it("OK celý popis a další pořady", "OK all of it and what follows"), 60, 248, 10, 650, SUB, 480);
         }
         picture(p, ABOVE, focused, now);
         panel(p, 40, 272, 880, 234);
@@ -968,7 +999,7 @@ final class NetworkStage {
         }
         if (now >= from && now < until) p.box(GUIDE_LEFT + wide(now - from), 298, 1.5f, GUIDE_ROW * GUIDE_ROWS + 6, 1, 0x9072D6EC, 0, 0);
         p.unclip();
-        hint(p, "← → čas  ·  ↑ ↓ stanice  ·  OK pustit nebo podrobnosti  ·  CH ± den  ·  " + (returning ? "Zpět k obrazu" : aside ? "Zpět na kanály" : "Zpět záložky"));
+        hint(p, Say.it("← → čas  ·  ↑ ↓ stanice  ·  OK pustit nebo podrobnosti  ·  CH ± den  ·  ", "← → time  ·  ↑ ↓ station  ·  OK play or details  ·  CH ± day  ·  ") + (returning ? Say.it("Zpět k obrazu", "Back to the picture") : aside ? Say.it("Zpět na kanály", "Back to channels") : Say.it("Zpět záložky", "Back to the tabs")));
     }
 
     private static float wide(long millis) {

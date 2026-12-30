@@ -74,7 +74,8 @@ final class GuideMemory {
     List<String> lines() {
         List<String> lines = new ArrayList<>();
         guides.forEach((channel, guide) -> {
-            for (Programme p : guide) lines.add(plain(channel) + '\t' + p.start() + '\t' + p.end() + '\t' + plain(p.title()));
+            for (Programme p : guide) lines.add(plain(channel) + '\t' + p.start() + '\t' + p.end() + '\t' + plain(p.title())
+                    + (p.text().isEmpty() && p.facts().isEmpty() ? "" : '\t' + plain(p.text()) + '\t' + plain(String.join("\u001F", p.facts()))));
         });
         return lines;
     }
@@ -83,11 +84,12 @@ final class GuideMemory {
     static GuideMemory from(Collection<String> lines, long now) {
         Map<String, List<Programme>> read = new HashMap<>();
         for (String line : lines) {
-            String[] parts = line.split("\t", 4);
+            String[] parts = line.split("\t", 6);
             if (parts.length < 4) continue;
             try {
                 read.computeIfAbsent(parts[0], key -> new ArrayList<>())
-                        .add(new Programme(parts[3], Long.parseLong(parts[1]), Long.parseLong(parts[2])));
+                        .add(new Programme(parts[3], Long.parseLong(parts[1]), Long.parseLong(parts[2]), parts.length > 4 ? parts[4] : "",
+                                parts.length > 5 && !parts[5].isEmpty() ? List.of(parts[5].split("\u001F")) : List.of()));
             } catch (NumberFormatException damaged) {
                 // Skipped.
             }

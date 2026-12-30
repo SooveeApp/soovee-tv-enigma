@@ -77,8 +77,8 @@ final class About {
     static String day(long time, long now, ZoneId zone) {
         java.time.LocalDate day = Instant.ofEpochMilli(time).atZone(zone).toLocalDate(), today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
         if (day.equals(today)) return "";
-        if (day.equals(today.plusDays(1))) return "zítra";
-        return DateTimeFormatter.ofPattern("EEEE d. M.", Locale.forLanguageTag("cs-CZ")).format(day);
+        if (day.equals(today.plusDays(1))) return Say.it("zítra", "tomorrow");
+        return DateTimeFormatter.ofPattern(Say.it("EEEE d. M.", "EEEE d MMM"), Locale.forLanguageTag(Say.it("cs-CZ", "en-GB"))).format(day);
     }
 
     /** Length and what else is known, as small labels; where the next one would start. */
@@ -104,14 +104,14 @@ final class About {
         p.text(channel.name(), x + 68, 60, 12, 750, WHITE, 215);
         Programme on = shown();
         if (on == null) {
-            p.text("Program není k dispozici", x, 112, 15, 750, WHITE, IN);
-            lines.draw(p, "Stanice ho teď nevysílá, nebo se ještě nenačetl.", x, 134, TEXT, IN, 0, 3, SUB);
-            foot(p, "Zpět zavřít");
+            p.text(Say.it("Program není k dispozici", "No programme data"), x, 112, 15, 750, WHITE, IN);
+            lines.draw(p, Say.it("Stanice ho teď nevysílá, nebo se ještě nenačetl.", "The station does not send any now, or it has not come yet."), x, 134, TEXT, IN, 0, 3, SUB);
+            foot(p, Say.it("Zpět zavřít", "Back to close"));
             return;
         }
         boolean running = on.start() <= now && now < on.end();
         String day = day(on.start(), now, zone);
-        p.text(running ? "Právě vysílá" : day.isEmpty() ? "Bude vysílat" : "Bude vysílat · " + day, x + 68, 75, 10, 600, SUB, 215);
+        p.text(running ? Say.it("Právě vysílá", "On now") : day.isEmpty() ? Say.it("Bude vysílat", "Coming up") : Say.it("Bude vysílat · ", "Coming up · ") + day, x + 68, 75, 10, 600, SUB, 215);
         List<String> title = lines.of(p, on.title(), 18, 800, IN - 16);
         float y = 108;
         for (int i = 0; i < Math.min(2, title.size()); i++, y += 22) {
@@ -128,18 +128,18 @@ final class About {
         } else p.text(start + "–" + end, x, y, 10.5f, 700, LIGHT, 0);
         facts(p, on, x, y + 11, x + IN);
         y += 50;
-        String text = on.text().isEmpty() ? "Popis pořadu stanice neposílá." : on.text();
+        String text = on.text().isEmpty() ? Say.it("Popis pořadu stanice neposílá.", "The station sends no description.") : on.text();
         int all = lines.of(p, text, TEXT, 550, IN).size();
         if (whole) {
             last = Math.max(0, all - LONG);
             from = Math.min(from, last);
             lines.draw(p, text, x, y, TEXT, IN, from, LONG, LIGHT);
-            foot(p, last > 0 ? "↑ ↓ číst dál · Zpět" : "Zpět");
+            foot(p, last > 0 ? Say.it("↑ ↓ číst dál · Zpět", "↑ ↓ read on · Back") : Say.it("Zpět", "Back"));
             return;
         }
         more = !lines.draw(p, text, x, y, TEXT, IN, 0, SHORT, on.text().isEmpty() ? SUB : LIGHT);
         p.box(x, 312, IN, .5f, 0, LINE, 0, 0);
-        p.text("DÁL NA TÉHLE STANICI", x, 330, 9.5f, 800, SKY, IN);
+        p.text(Say.it("DÁL NA TÉHLE STANICI", "LATER ON THIS STATION"), x, 330, 9.5f, 800, SKY, IN);
         for (int i = 1; i <= 3 && at + i < list.size(); i++) {
             Programme next = list.get(at + i);
             float row = 335 + (i - 1) * 45;
@@ -148,7 +148,7 @@ final class About {
             String later = day(next.start(), now, zone);
             p.text((next.end() - next.start()) / 60_000 + " min" + (later.isEmpty() ? "" : " · " + later), x + 46, row + 35, 10, 600, SUB, IN - 46);
         }
-        foot(p, (list.size() > 1 ? "↑ ↓ další pořady · " : "") + (more ? "OK celý popis · " : "") + "Zpět zavřít");
+        foot(p, (list.size() > 1 ? Say.it("↑ ↓ další pořady · ", "↑ ↓ what follows · ") : "") + (more ? Say.it("OK celý popis · ", "OK all of it · ") : "") + Say.it("Zpět zavřít", "Back to close"));
     }
 
     private static void foot(Paper p, String keys) {

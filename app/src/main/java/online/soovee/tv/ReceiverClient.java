@@ -17,7 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** A bounded OpenWebif client. All network access is limited to one user-selected private IPv4 address. */
-final class ReceiverClient {
+class ReceiverClient {
     static final int CAP = 4 * 1024 * 1024;
     record Address(String scheme, String host, int port) {
         static Address parse(String entered) {
@@ -47,15 +47,20 @@ final class ReceiverClient {
     }
     record Service(String name, String ref, String picon) {
         Service(String name,String ref){this(name,ref,"");}
+        /** A station of a playlist among those of the receiver, which knows nothing of it; a radio says so in place of its logo. */
+        static Service online(Channel c){return new Service(c.name(),c.key(),c.kind()==Channel.Kind.RADIO?"radio":"");}
+        boolean online(){return ref.startsWith(Channel.ONLINE);}
         boolean playable() {
             // Enigma2 flag bit 6 = marker, bit 7 = group; bouquets flag bit 0 = directory.
+            if (online()) return true;
             String[] x = ref.split(":",-1);
             if (x.length < 10 || !isBroadcastReference(ref)) return false;
             try { return (Integer.parseInt(x[1]) & (1|64|128)) == 0; }
             catch (NumberFormatException e) { return false; }
         }
-        boolean radio() { String[] x=ref.split(":",-1); return x.length>2 && ("2".equalsIgnoreCase(x[2]) || "A".equalsIgnoreCase(x[2])); }
+        boolean radio() { if(online())return "radio".equals(picon);String[] x=ref.split(":",-1); return x.length>2 && ("2".equalsIgnoreCase(x[2]) || "A".equalsIgnoreCase(x[2])); }
         String identity() {
+            if(online())return "IPTV";
             String[] x=ref.split(":",-1);
             return x.length>=7 ? "SID " + dec(x[3]) + " · TSID " + dec(x[4]) + " · ONID " + dec(x[5]) : ref;
         }
@@ -89,8 +94,9 @@ final class ReceiverClient {
         return c;
     }
     private URI url(String path){return URI.create(address.base()+path);}
-    byte[] read(String path,int max) throws IOException {
-        HttpURLConnection c=connect(url(path),false);
+    byte[] read(String path,int max) throws IOException {return read(path,max,timeout);}
+    private byte[] read(String path,int max,int wait) throws IOException {
+        HttpURLConnection c=connect(url(path),false);c.setReadTimeout(wait);
         try {
             int code=c.getResponseCode();
             if(code==401||code==403)throw new IOException("OpenWebif požaduje přihlášení ("+code+").");
@@ -101,8 +107,9 @@ final class ReceiverClient {
             }
         } finally {c.disconnect();}
     }
-    JSONObject json(String path) throws IOException {
-        try {JSONObject j=new JSONObject(new String(read(path,CAP),StandardCharsets.UTF_8)); if(j.has("result") && !j.optBoolean("result",true))throw new IOException("Přijímač odmítl požadavek."); return j;}
+    JSONObject json(String path) throws IOException {return json(path,timeout);}
+    private JSONObject json(String path,int wait) throws IOException {
+        try {JSONObject j=new JSONObject(new String(read(path,CAP,wait),StandardCharsets.UTF_8)); if(j.has("result") && !j.optBoolean("result",true))throw new IOException("Přijímač odmítl požadavek."); return j;}
         catch(JSONException e){throw new IOException("Přijímač nevrátil platná data OpenWebif.");}
     }
     JSONObject optional(String path){try{return json(path);}catch(IOException e){return new JSONObject();}}
@@ -154,7 +161,13 @@ final class ReceiverClient {
     static List<Programme> programmes(JSONObject j){
         List<Programme> a=new ArrayList<>();JSONArray ar=j.optJSONArray("events");if(ar!=null)for(int i=0;i<ar.length()&&i<2000;i++){JSONObject e=ar.optJSONObject(i);if(e==null)continue;long start=e.optLong("begin_timestamp"),duration=e.optLong("duration_sec");if(start>0&&duration>0)a.add(new Programme(cleanEpg(e.optString("title","Bez názvu")),start,duration,about(cleanEpg(e.optString("shortdesc")),cleanEpg(e.optString("longdesc"))),e.optLong("id"),genre(e.optString("genre"))));}a.sort(java.util.Comparator.comparingLong(Programme::start));return a;
     }
-    List<Programme> epg(Service service) throws IOException {return programmes(json("/api/epgservice?sRef="+q(service.ref())));}
+    /** The receiver thinks for seconds over a station with hundreds of programmes. */
+    static final int GUIDE_WAIT=15_000;
+    List<Programme> epg(Service service) throws IOException {return programmes(json("/api/epgservice?sRef="+q(service.ref()),GUIDE_WAIT));}
+    /** What is on and what follows, told at once. */
+    List<Programme> nowAndNext(Service service) throws IOException {
+        List<Programme> both=new ArrayList<>(programmes(json("/api/epgservicenow?sRef="+q(service.ref()),GUIDE_WAIT)));both.addAll(programmes(json("/api/epgservicenext?sRef="+q(service.ref()),GUIDE_WAIT)));return both;
+    }
     static boolean isBroadcastReference(String ref){return ref!=null&&ref.matches("1:(?:[0-9A-Fa-f]+:){9}");}
     static URI playlist(Address address,String data,Service service) throws IOException {
         // Do not play arbitrary Internet/third-party URLs from bouquets. Only native DVB stream for selected receiver.
@@ -166,7 +179,7 @@ final class ReceiverClient {
     }
     /** Batch EPG from the documented OpenWebif epgmulti endpoint; no tuner allocation. */
     Map<String,List<Programme>> batchGuide(Service bouquet) throws IOException {
-        return groupedProgrammes(json("/api/epgmulti?bRef="+q(bouquet.ref())+"&endTime=720"));
+        return groupedProgrammes(json("/api/epgmulti?bRef="+q(bouquet.ref())+"&endTime=720",GUIDE_WAIT));
     }
     static Map<String,List<Programme>> groupedProgrammes(JSONObject j) {
         Map<String,JSONArray> groups=new LinkedHashMap<>();JSONArray ar=j.optJSONArray("events");if(ar!=null)for(int i=0;i<ar.length()&&i<12000;i++){JSONObject e=ar.optJSONObject(i);if(e==null)continue;String ref=e.optString("sref",e.optString("servicereference"));if(!isBroadcastReference(ref))continue;groups.computeIfAbsent(ref,k->new JSONArray()).put(e);}

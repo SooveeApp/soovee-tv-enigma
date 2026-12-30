@@ -125,6 +125,19 @@ final class DescribedSound {
 
     DefaultRenderersFactory renderers(Context context) {
         return new DefaultRenderersFactory(context) {
+            /** With another screen comes a new decoder: the old one would keep its kind of pictures (see LivePlayer.apply). */
+            @Override
+            protected void buildVideoRenderers(Context context, int extensions, MediaCodecSelector codecs, boolean fallback, Handler handler,
+                                               androidx.media3.exoplayer.video.VideoRendererEventListener listener, long joining, ArrayList<Renderer> out) {
+                out.add(new androidx.media3.exoplayer.video.MediaCodecVideoRenderer(context, getCodecAdapterFactory(), codecs, joining, fallback, handler, listener,
+                        MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY) {
+                    @Override
+                    protected boolean codecNeedsSetOutputSurfaceWorkaround(String name) {
+                        return true;
+                    }
+                });
+            }
+
             @Override
             protected AudioSink buildAudioSink(Context context, boolean floats, boolean parameters) {
                 return new Main(super.buildAudioSink(context, floats, parameters));

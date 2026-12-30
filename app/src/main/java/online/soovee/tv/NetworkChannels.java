@@ -13,11 +13,12 @@ final class NetworkChannels {
         for(ReceiverClient.Service service:input){if(!service.playable()||result.containsKey(service.ref()))continue;
             String name=Names.clean(service.name());String[] ref=service.ref().split(":",-1);boolean radio=service.radio();
             // Preserve full service reference including namespace, transport and original network ID.
-            result.put(service.ref(),new Channel(++id,"enigma:"+service.ref(),Integer.toString(++n),name,"NETWORK_DVB",radio?"SERVICE_TYPE_AUDIO":"SERVICE_TYPE_AUDIO_VIDEO",true,true,hex(ref[5]),hex(ref[3]),Tile.high(name)));
+            result.put(service.ref(),new Channel(++id,key(service),Integer.toString(++n),name,"NETWORK_DVB",radio?"SERVICE_TYPE_AUDIO":"SERVICE_TYPE_AUDIO_VIDEO",true,true,hex(ref[5]),hex(ref[3]),Tile.high(name)));
         }
         return new ArrayList<>(result.values());
     }
-    static String ref(Channel channel){return channel.inputId().substring("enigma:".length());}
+    static String ref(Channel channel){return channel.online()?channel.key():channel.inputId().substring("enigma:".length());}
+    static String key(ReceiverClient.Service service){return service.online()?service.ref():"enigma:"+service.ref();}
     /** One of the numbers in a service reference: 3 is the service, 4 the transport stream, 5 the network. */
     static int number(String ref,int part){String[] parts=ref.split(":",-1);return part<parts.length?hex(parts[part]):0;}
     private static int hex(String str){try{return Integer.parseInt(str,16);}catch(NumberFormatException e){return 0;}}

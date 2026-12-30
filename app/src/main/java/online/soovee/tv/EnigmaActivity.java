@@ -89,7 +89,9 @@ import java.util.function.Consumer;
     /** When each channel's whole guide was read; the bouquet's covers only the next hours. */
     private final Map<String,Long> guideRead=new HashMap<>();
     private long guidesRead;
-    private List<Channel> stageChannels=new ArrayList<>();
+    /** What the receiver has; the list shows the stations of the playlists as well. */
+    private List<Channel> receiverChannels=new ArrayList<>();
+    private Lineup lineup;private Online internet;
     private boolean stageHeld, stageOkDown, compatiblePreferred,localDialog,remoteKeyHeld;
     private volatile boolean directMode; private volatile int remoteEpoch;
     private int consumeUp=-1;
@@ -102,16 +104,18 @@ import java.util.function.Consumer;
     }
     private void cancelStageHold(){ui.removeCallbacks(stageHoldFeedback);stageOkDown=false;stageHeld=false;if(stage!=null){stage.hbbHoldCue(false);redrawStage();}}
 
-    private final Runnable hideOverlay=()->{if(stage!=null){stage.hideInfo();redrawStage();}};
-    private final Runnable updateClock=new Runnable(){@Override public void run(){if(!closed){redrawStage();refreshGuide();ui.postDelayed(this,15000);}}};
+    private final Runnable hideOverlay=()->{if(stage!=null){stage.hideInfo();if(radioPlays())stage.note("");redrawStage();}};
+    private final Runnable updateClock=new Runnable(){@Override public void run(){if(!closed){redrawStage();refreshGuide();if(client!=null)internet.refresh(false);ui.postDelayed(this,15000);}}};
     private boolean autoConnecting;
     private int page, generation, epgTicket, screenTicket, renderedPage=-1;
     private volatile int groupTicket;
     private volatile int playbackTicket;
-    private boolean playbackPending, allGroups=true, defaultCatalogue=true;
+    private boolean playbackPending, allGroups=true;
+    /** The groups somebody has chosen, empty until then. */
+    private List<ReceiverClient.Service> pickedGroups=List.of();
     private String mediaSignal="";
     private AlertDialog playerErrorDialog;
-    private static final long PAGE_AFTER=1500, HUSH=300, TYPING=1500, GUIDE_EVERY=20*60_000, GUIDE_WHOLE=3*60*60_000;
+    private static final long PAGE_AFTER=1500, VISIT_WAITS=60_000, HUSH=300, TYPING=1500, GUIDE_EVERY=20*60_000, GUIDE_WHOLE=3*60*60_000;
     /** The station's own page over the picture, the same browser as in Soovee TV; kept for the next channel. */
     private HbbtvView web;
     private String pageAddress;
@@ -134,11 +138,42 @@ import java.util.function.Consumer;
     private int dp(float n){return Math.round(getResources().getDisplayMetrics().density*n);}
     private final Runnable poll=new Runnable(){@Override public void run(){if(liveScreen&&page==3&&!closed){fetchScreen(false);ui.postDelayed(this,1800);}}};
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);font=getResources().getFont(R.font.manrope);saved=getSharedPreferences("enigma_private",MODE_PRIVATE);root=new FrameLayout(this);root.setBackgroundResource(R.drawable.backdrop);setContentView(root);networkLogos=new NetworkLogos(this);stage=new NetworkStage(new Words("Kanály","Program","Rádia","Oblíbené kanály","Všechny kanály","Potom: %s","Program není k dispozici","běží %d minut","Zvuk a titulky","Načítám kanály…","všechny","oblíbené"),ZoneId.systemDefault());page=5;render();ui.postDelayed(updateClock,15000);attemptAutoConnect();}
+    @Override public void onCreate(Bundle b){super.onCreate(b);Say.czech=true;getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);font=getResources().getFont(R.font.manrope);saved=getSharedPreferences("enigma_private",MODE_PRIVATE);root=new FrameLayout(this);root.setBackgroundResource(R.drawable.backdrop);setContentView(root);networkLogos=new NetworkLogos(this);stage=new NetworkStage(new Words("Kanály","Program","Rádia","Oblíbené kanály","Všechny kanály","Potom: %s","Program není k dispozici","běží %d minut","Zvuk a titulky","Načítám kanály…","všechny","oblíbené"),ZoneId.systemDefault());startLists();page=5;render();ui.postDelayed(updateClock,15000);attemptAutoConnect();}
+    private void startLists(){
+        lineup=new Lineup(this,saved,stage,networkLogos,logoIo,new Lineup.Host(){
+            @Override public String scope(){return client==null?"none":client.address.base();}
+            @Override public String natural(){return "Pořadí přijímače";}
+            @Override public String ownLogos(){return "Z přijímače";}
+            @Override public String olderFavourites(){return saved.getString("network-favourites-"+(client==null?"none":client.address.host()),"");}
+            @Override public String identity(Channel c){var service=stageServices.get(NetworkChannels.ref(c));return service==null?"":service.identity();}
+            @Override public void open(String title,String sub,List<Menu.Row> rows){EnigmaActivity.this.open(title,sub,rows);}
+            @Override public void announce(String text){EnigmaActivity.this.announce(text);}
+            @Override public void redraw(){redrawStage();}
+            @Override public Map<String,List<Programme>> guides(){return EnigmaActivity.this.guides();}
+        });
+        // The receiver has a guide of its own, so the public one waits to be asked for.
+        internet=new Online(this,saved,"receiver",false,new Online.Host(){
+            @Override public void changed(){if(selectedGroup!=null&&guidesRead!=0)combine();}
+            @Override public void announce(String text){EnigmaActivity.this.announce(text);}
+            @Override public void open(String title,String sub,List<Menu.Row> rows){EnigmaActivity.this.open(title,sub,rows);}
+            @Override public Menu menu(){return stage.menu();}
+            @Override public List<Channel> channels(){return client==null?List.of():lineup.all();}
+        });
+        networkLogos.fetch(key->internet.logo(key,picture->lineup.logo(key,picture)));
+    }
+    private Map<String,List<Programme>> guides(){return internet==null?guides.all():internet.with(guides.all());}
+    /** The stations of the receiver and after them those of the playlists. */
+    private void combine(){
+        stageServices.keySet().removeIf(ref->ref.startsWith(Channel.ONLINE));
+        List<Channel> all=new ArrayList<>(receiverChannels);for(Channel c:internet.channels()){all.add(c);stageServices.put(c.key(),ReceiverClient.Service.online(c));}
+        lineup.channels(all);
+        if(resume)playLast();
+    }
+    @Override protected void onActivityResult(int request,int result,Intent answer){if(request==Online.PICK)internet.picked(result,answer);else super.onActivityResult(request,result,answer);}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(live==null)render();}
-    @Override protected void onStart(){super.onStart();if(client!=null&&resume)playLast();}
+    @Override protected void onStart(){super.onStart();Say.czech=true;if(client!=null&&resume)playLast();}
     @Override protected void onStop(){super.onStop();if(autoConnecting){generation++;autoConnecting=false;notification="Automatické připojení zrušeno.";}exitDirect(false);stopScreen();remoteArmed=false;resume=resume&&client==null||live!=null||playbackPending;stopPlayback(resume);closeWeb();}
-    @Override protected void onDestroy(){closed=true;generation++;ui.removeCallbacksAndMessages(null);stopPlayback(false);io.shutdownNow();logoIo.shutdownNow();guideIo.shutdownNow();playIo.shutdownNow();closeWeb();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;generation++;ui.removeCallbacksAndMessages(null);stopPlayback(false);io.shutdownNow();logoIo.shutdownNow();guideIo.shutdownNow();playIo.shutdownNow();lineup.close();internet.close();closeWeb();super.onDestroy();}
     @Override public void onBackPressed(){if(directMode){exitDirect(true);return;}if(live!=null||playback!=null){stopPlayback(true);return;}if(page!=0&&client!=null){if(compact)show(0);else manage();return;}super.onBackPressed();}
     private void show(int p){if(autoConnecting&&p!=5){generation++;autoConnecting=false;notification="Automatické připojení zrušeno.";}if(page==3&&p!=3){exitDirect(false);stopScreen();remoteArmed=false;}page=p;if(p==0||p==1)stage.browse(p==1);render();}
     private void render(){if(closed)return;compact=getResources().getConfiguration().screenWidthDp<760;
@@ -191,11 +226,11 @@ import java.util.function.Consumer;
     }
     private String codec(){try{int n=0,hw=0;for(MediaCodecInfo c:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())if(!c.isEncoder())for(String t:c.getSupportedTypes())if("video/hevc".equalsIgnoreCase(t)){n++;boolean hardware=android.os.Build.VERSION.SDK_INT>=29?c.isHardwareAccelerated():!(c.getName().startsWith("OMX.google.")||c.getName().startsWith("c2.android."));if(hardware)hw++;}return n==0?"HEVC dekodér nenalezen":hw>0?"HEVC dostupné · "+hw+" hardwarových dekodérů (1080p50 ještě neověřeno)":"HEVC pouze softwarově · může být pomalé";}catch(Exception e){return "Nelze zjistit podporu dekodéru.";}}
     private void connect(ReceiverClient.Address address,String user,String password){connect(address,user,password,null);}
-    private void connect(ReceiverClient.Address address,String user,String password,ReceiverReconnect.Saved expected){autoConnecting=expected!=null;stopScreen();stopPlayback(false);generation++;client=null;snapshot=null;screen=null;screenshotBusy=false;groups.clear();channels.clear();programmes.clear();selected=null;selectedGroup=null;recordings=java.util.Collections.emptyList();recordingsLoaded=false;remoteArmed=false;compatiblePreferred=false;stageServices.clear();forgetGuides();stageChannels.clear();stage.channels(stageChannels,null);notification=autoConnecting?"Připojuji známý přijímač automaticky…":"Připojuji přijímač…";render();ReceiverClient candidate=new ReceiverClient(address,user,password);
+    private void connect(ReceiverClient.Address address,String user,String password,ReceiverReconnect.Saved expected){autoConnecting=expected!=null;stopScreen();stopPlayback(false);generation++;client=null;snapshot=null;screen=null;screenshotBusy=false;groups.clear();channels.clear();programmes.clear();selected=null;selectedGroup=null;recordings=java.util.Collections.emptyList();recordingsLoaded=false;remoteArmed=false;compatiblePreferred=false;stageServices.clear();forgetGuides();receiverChannels.clear();networkLogos.clear();stage.channels(receiverChannels,null);notification=autoConnecting?"Připojuji známý přijímač automaticky…":"Připojuji přijímač…";render();ReceiverClient candidate=new ReceiverClient(address,user,password);
         task(()->{
             if(expected!=null){if(!expected.sameNetwork(networkKey(address)))throw new java.io.IOException("Síť se změnila.");JSONObject d=candidate.device();if(!expected.receiverMatches(d))throw new java.io.IOException("Přijímač neodpovídá uloženým údajům.");List<ReceiverClient.Service> g=candidate.bouquets();if(!expected.bouquetsMatch(g))throw new java.io.IOException("Skupiny stanic se změnily. Potvrďte přijímač ručně.");ReceiverClient.Snapshot snap=candidate.snapshot();if(!expected.receiverMatches(snap.device())||!expected.sameNetwork(networkKey(address)))throw new java.io.IOException("Přijímač nebo síť se změnila.");return new Object[]{snap,g};}
             ReceiverClient.Snapshot snap=candidate.snapshot();List<ReceiverClient.Service> g=candidate.bouquets();return new Object[]{snap,g};
-        },v->{boolean automatic=expected!=null;autoConnecting=false;snapshot=(ReceiverClient.Snapshot)v[0];@SuppressWarnings("unchecked") List<ReceiverClient.Service> g=(List<ReceiverClient.Service>)v[1];groups.addAll(g);client=candidate;defaultCatalogue=true;allGroups=NetworkCatalogue.currentGroup(groups,false)==null;restoreCatalogueView();saved.edit().putString("address",address.base()).apply();if(!automatic){if((user==null||user.isBlank())&&(password==null||password.isEmpty()))rememberAutoReceiver(address,snapshot.device(),g);else forgetAutoReceiver();}notification=(automatic?"Automaticky připojeno · ":"Připojeno · ")+snapshot.device().optString("model")+" · "+groups.size()+" skupin";page=0;render();ReceiverClient.Service initial=initialGroup();if(initial!=null)loadGroup(initial);},e->{autoConnecting=false;page=5;notification=(expected!=null?"Automatické připojení se nezdařilo. Potvrďte ručně: ":"Připojení se nezdařilo: ")+reason(e);render();});
+        },v->{boolean automatic=expected!=null;autoConnecting=false;snapshot=(ReceiverClient.Snapshot)v[0];@SuppressWarnings("unchecked") List<ReceiverClient.Service> g=(List<ReceiverClient.Service>)v[1];groups.addAll(g);client=candidate;recallGroups();offerGroups=pickedGroups.isEmpty()&&groups.size()>1&&(!automatic||allGroups);lineup.restoreView();saved.edit().putString("address",address.base()).apply();if(!automatic){if((user==null||user.isBlank())&&(password==null||password.isEmpty()))rememberAutoReceiver(address,snapshot.device(),g);else forgetAutoReceiver();}notification=(automatic?"Automaticky připojeno · ":"Připojeno · ")+snapshot.device().optString("model")+" · "+groups.size()+" skupin";page=0;render();ReceiverClient.Service initial=initialGroup();if(initial!=null)loadGroup(initial);},e->{autoConnecting=false;page=5;notification=(expected!=null?"Automatické připojení se nezdařilo. Potvrďte ručně: ":"Připojení se nezdařilo: ")+reason(e);render();});
     }
     private ReceiverReconnect.Saved previousReceiver(){if(!saved.getBoolean("auto_receiver",false))return null;ReceiverReconnect.Saved r=new ReceiverReconnect.Saved(saved.getString("address",""),saved.getString("auto_network",""),saved.getString("auto_device",""),saved.getString("auto_bouquets",""));return r.valid()?r:null;}
     private void attemptAutoConnect(){ReceiverReconnect.Saved r=previousReceiver();if(r==null)return;try{ReceiverClient.Address address=ReceiverClient.Address.parse(r.address());if(!r.sameNetwork(networkKey(address))){notification="Známý přijímač není v této síti. Připojte se ručně.";render();return;}connect(address,"","",r);}catch(RuntimeException ignored){notification="Uložené připojení nelze ověřit. Připojte se ručně.";render();}}
@@ -206,12 +241,16 @@ import java.util.function.Consumer;
     private String localPrefix(){try{ConnectivityManager manager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);Network n=manager.getActiveNetwork();LinkProperties p=manager.getLinkProperties(n);for(LinkAddress a:p.getLinkAddresses())if(a.getAddress() instanceof Inet4Address && a.getPrefixLength()<=24){String h=a.getAddress().getHostAddress();if(ReceiverClient.Address.privateIp(h))return h.substring(0,h.lastIndexOf('.')+1);}return null;}catch(Exception e){return null;}}
     private List<String[]> scan(String prefix)throws Exception{ExecutorService pool=Executors.newFixedThreadPool(16);try{List<Future<String[]>> jobs=new ArrayList<>();for(int i=1;i<255;i++){final String h=prefix+i;jobs.add(pool.submit(()->{try{JSONObject d=new ReceiverClient(ReceiverClient.Address.parse(h),"","",350).device();return new String[]{h,d.optString("model")};}catch(Exception e){return null;}}));}List<String[]> hits=new ArrayList<>();for(Future<String[]> f:jobs){try{String[] h=f.get(10,TimeUnit.SECONDS);if(h!=null)hits.add(h);}catch(Exception ignored){}}return hits;}finally{pool.shutdownNow();}}
     private ReceiverClient.Service initialGroup(){
-        ReceiverClient.Service current=NetworkCatalogue.currentGroup(groups,false);if(current!=null)return current;
+        if(!pickedGroups.isEmpty())return pickedGroups.get(0);
+        ReceiverClient.Service current=ReceiverGroups.currentGroup(groups,false);if(current!=null)return current;
         return groups.stream().filter(s->s.name().toUpperCase(Locale.ROOT).contains("DVB-T2 (TV)")&&!radioGroup(s)).findFirst().orElse(groups.isEmpty()?null:groups.get(0));
     }
+    private boolean offerGroups;
+    private void recallGroups(){pickedGroups=ReceiverGroups.picked(groups,Favourites.read(saved.getString(preference("groups"),"")));allGroups=pickedGroups.isEmpty()&&ReceiverGroups.currentGroup(groups,false)==null;}
+    private String groupName(){return !pickedGroups.isEmpty()?ReceiverGroups.groupsName(pickedGroups,groups.size()):allGroups||selectedGroup==null?"Všechny skupiny":selectedGroup.name();}
     private record GroupData(List<ReceiverClient.Service> primary,List<ReceiverClient.Service> all) { }
-    private boolean radioGroup(ReceiverClient.Service s){String n=s.name().toUpperCase(Locale.ROOT);return n.contains("RADIO")||n.contains("RADIA")||n.contains("RÁDIO")||n.contains("RÁDIA");}
-    private void loadGroup(ReceiverClient.Service group){int ticket=++groupTicket;epgTicket++;selectedGroup=group;selected=null;channels.clear();programmes.clear();channelError="";epgError="";notification="Načítám "+group.name()+"…";render();ReceiverClient c=client;List<ReceiverClient.Service> requestedGroups=allGroups?new ArrayList<>(groups):List.of(group);ReceiverClient.Service extra=NetworkCatalogue.currentTerrestrial(group)?NetworkCatalogue.currentGroup(groups,!radioGroup(group)):!allGroups?(radioGroup(group)?null:NetworkCatalogue.currentGroup(groups,true)):groups.stream().filter(x->!x.ref().equals(group.ref())&&(radioGroup(group)?!radioGroup(x)&&x.name().toUpperCase(Locale.ROOT).contains("DVB-T2"):radioGroup(x))).findFirst().orElse(null);
+    private boolean radioGroup(ReceiverClient.Service s){return ReceiverGroups.radio(s);}
+    private void loadGroup(ReceiverClient.Service group){int ticket=++groupTicket;epgTicket++;selectedGroup=group;selected=null;channels.clear();programmes.clear();channelError="";epgError="";notification="Načítám "+group.name()+"…";render();ReceiverClient c=client;boolean several=!pickedGroups.isEmpty(),whole=allGroups||several;List<ReceiverClient.Service> requestedGroups=several?pickedGroups:allGroups?new ArrayList<>(groups):List.of(group);ReceiverClient.Service extra=several?null:ReceiverGroups.currentTerrestrial(group)?ReceiverGroups.currentGroup(groups,!radioGroup(group)):!allGroups?(radioGroup(group)?null:ReceiverGroups.currentGroup(groups,true)):groups.stream().filter(x->!x.ref().equals(group.ref())&&(radioGroup(group)?!radioGroup(x)&&x.name().toUpperCase(Locale.ROOT).contains("DVB-T2"):radioGroup(x))).findFirst().orElse(null);
         task(()->{
             List<ReceiverClient.Service> primary=c.channels(group);Map<String,ReceiverClient.Service> unique=new LinkedHashMap<>();
             for(var service:primary)unique.putIfAbsent(service.ref(),service);
@@ -220,100 +259,27 @@ import java.util.function.Consumer;
             for(var bouquet:more){if(bouquet.ref().equals(group.ref()))continue;try{for(var service:c.channels(bouquet))unique.putIfAbsent(service.ref(),service);}catch(Exception ignored){}}
             return new GroupData(primary,new ArrayList<>(unique.values()));
         },data->{if(groupTicket!=ticket)return;
-            channels.addAll(allGroups?data.all():data.primary());stageServices.clear();for(var service:data.all())stageServices.put(service.ref(),service);
-            stageChannels=NetworkChannels.adapt(data.all());networkLogos.reset(stageChannels,c.address.host());fetchPicons(ticket,c,data.all());
-            guideRead.clear();followNames();
-            syncStage();stage.browse(false);notification="";render();if(resume)playLast();
+            channels.addAll(whole?data.all():data.primary());stageServices.clear();for(var service:data.all())stageServices.put(service.ref(),service);
+            receiverChannels=NetworkChannels.adapt(data.all());networkLogos.clear();guideRead.clear();
+            combine();fetchPicons(ticket,c,data.all());stage.browse(false);notification="";render();
             ReceiverClient.Service first=channels.stream().filter(ReceiverClient.Service::playable).findFirst().orElse(null);
-            if(first!=null&&compact)select(first);else fillVisibleGuide(ticket,stageChannels.subList(0,Math.min(7,stageChannels.size())));
+            if(first!=null&&compact)select(first);else fillVisibleGuide(ticket,receiverChannels.subList(0,Math.min(7,receiverChannels.size())));
             // After the list, which must not wait for it.
             guidesRead=1;refreshGuide();
+            if(offerGroups){offerGroups=false;chooseGroup();}
         },e->{if(ticket!=groupTicket)return;channelError=reason(e);notification=channelError;render();});}
     private void fetchPicons(int ticket,ReceiverClient c,List<ReceiverClient.Service> channels){
         for(ReceiverClient.Service service:channels){
             if(!service.playable()||ReceiverClient.piconPath(service).isEmpty())continue;
-            logoIo.execute(()->{if(ticket!=groupTicket)return;try{Bitmap bitmap=NetworkLogos.decode(c.picon(service));ui.post(()->{if(!closed&&ticket==groupTicket&&client==c&&bitmap!=null){networkLogos.receiver("enigma:"+service.ref(),bitmap);redrawStage();}});}catch(Exception ignored){}});
+            logoIo.execute(()->{if(ticket!=groupTicket)return;try{Bitmap bitmap=NetworkLogos.decode(c.picon(service));ui.post(()->{if(!closed&&ticket==groupTicket&&client==c&&bitmap!=null){networkLogos.own(NetworkChannels.key(service),bitmap);redrawStage();}});}catch(Exception ignored){}});
         }
     }
     private String preference(String key){return "network-"+key+"-"+(client==null?"none":client.address.base());}
-    private NetworkCatalogue.Order order(){try{return NetworkCatalogue.Order.valueOf(saved.getString(preference("order"),"RECEIVER"));}catch(Exception e){return NetworkCatalogue.Order.RECEIVER;}}
-    private List<Channel> ordered(){List<Channel> list=NetworkCatalogue.ordered(stageChannels,order(),Favourites.read(saved.getString(preference("custom-order"),"")));List<Channel> numbered=new ArrayList<>();int n=0;for(Channel channel:list)numbered.add(channel.as(Integer.toString(++n),channel.name()));return numbered;}
-    private List<String> chosen(){String legacy="network-favourites-"+(client==null?"none":client.address.host());String raw=saved.getString(preference("favourites"),saved.getString(legacy,""));return Favourites.read(raw);}
-    private void syncStage(){stage.region(saved.getString(preference("ct1-region"),""));stage.channels(ordered(),chosen());stage.guides(guides.all());stage.sort(switch(order()){case RECEIVER->"přijímače";case ALPHABET->"A–Z";case CUSTOM->"vlastní";});redrawStage();}
-    private void restoreCatalogueView(){try{stage.selection(NetworkStage.View.valueOf(saved.getString(preference("view"),"ALL")),saved.getString(preference("mux"),""));}catch(Exception e){stage.selection(NetworkStage.View.ALL,"");}}
-    private void persistCatalogueView(){saved.edit().putString(preference("view"),stage.view().name()).putString(preference("mux"),stage.muxId()).apply();}
-    private String orderName(){return switch(order()){case RECEIVER->"Pořadí přijímače";case ALPHABET->"Abecedně A–Z";default->"Vlastní pořadí";};}
-    private void orderDialog(){
-        List<Menu.Row> rows=new ArrayList<>();String[] names={"Pořadí přijímače","Abecedně A–Z","Vlastní pořadí"};String own="SROVNAT PODLE SEBE",whole="POŘADÍ V SEZNAMU";
-        String[] titles={"Srovnat kanály","Srovnat oblíbené","Srovnat rádia"};
-        for(NetworkStage.Rows one:List.of(NetworkStage.Rows.MAIN,NetworkStage.Rows.FAVOURITES,NetworkStage.Rows.RADIOS)){
-            int count=listed(one,stageChannels).size();String title=titles[one.ordinal()];
-            if(count>1)rows.add(row(own,title,"OK na kartách: 1, 2, 3… · celkem "+count,Menu.Mark.NONE,()->arrange(one,title+" podle sebe")));
-        }
-        for(int i=0;i<names.length;i++){NetworkCatalogue.Order one=NetworkCatalogue.Order.values()[i];rows.add(row(whole,names[i],i==2?"podle toho, jak jste je srovnali":"",mark(order()==one),()->{saved.edit().putString(preference("order"),one.name()).apply();syncStage();}));}
-        rows.add(row(whole,"Vymazat vlastní pořadí","Oblíbené a stanice zůstanou",Menu.Mark.NONE,()->new AlertDialog.Builder(this).setTitle("Vymazat uložené vlastní pořadí?").setMessage("Oblíbené a stanice zůstanou beze změny.").setPositiveButton("Vymazat",(x,y)->{saved.edit().remove(preference("custom-order")).remove(preference("numbered-MAIN")).remove(preference("numbered-RADIOS")).putString(preference("order"),"RECEIVER").apply();syncStage();redrawStage();}).setNegativeButton("Zrušit",null).show()));
-        open("Řazení kanálů","",rows);
-    }
-    private void chooseRegion(){
-        List<Channel> options=NetworkCatalogue.regions(stageChannels);
-        if(options.isEmpty()){announce("Přijímač nenabídl regionální variantu ČT1.");return;}
-        String preferred=saved.getString(preference("ct1-region"),"");boolean known=options.stream().anyMatch(c->c.key().equals(preferred));
-        List<Menu.Row> rows=new ArrayList<>();rows.add(row("","Automaticky","přednost má Praha a Čechy",mark(!known),()->region("")));
-        for(Channel c:options)rows.add(row("",c.name(),stageServices.get(NetworkChannels.ref(c)).identity(),mark(c.key().equals(preferred)),()->region(c.key())));
-        open("Region ČT1","Který se ukáže jako hlavní ČT1",rows);
-    }
-    private void region(String key){saved.edit().putString(preference("ct1-region"),key).apply();syncStage();}
-    /** All channels with the order somebody made, or as they are shown when there is none yet. */
-    private List<Channel> ownOrder(){List<String> own=Favourites.read(saved.getString(preference("custom-order"),""));return own.isEmpty()?ordered():NetworkCatalogue.ordered(stageChannels,NetworkCatalogue.Order.CUSTOM,own);}
-    private List<Channel> listed(NetworkStage.Rows rows,List<Channel> all){return switch(rows){
-        case FAVOURITES->Favourites.of(Channel.of(all,Channel.Kind.TV),chosen());
-        case RADIOS->Channel.of(all,Channel.Kind.RADIO);
-        default->NetworkCatalogue.mainTV(all,saved.getString(preference("ct1-region"),""));};}
-    private List<String> picked(NetworkStage.Rows rows){return Favourites.read(saved.getString(preference("numbered-"+rows),""));}
-    private void picked(NetworkStage.Rows rows,List<String> keys){saved.edit().putString(preference("numbered-"+rows),Favourites.save(keys)).apply();}
-    private void arrange(NetworkStage.Rows rows,String title){
-        List<Channel> list=listed(rows,ownOrder());
-        stage.arrange(new Arranging(title,rows,list,NetworkCatalogue.numbered(list,picked(rows))));redrawStage();
-    }
-    private void arranged(){
-        Arranging cards=stage.arranging();List<String> keys=new ArrayList<>();for(Channel c:cards.numbered())keys.add(c.key());
-        picked(cards.rows(),keys);keepOrder(cards.rows(),ownOrder(),cards.order());
-    }
-    private void keepOrder(NetworkStage.Rows rows,List<Channel> all,List<Channel> list){
-        if(rows==NetworkStage.Rows.FAVOURITES){List<String> keys=new ArrayList<>();for(Channel c:list)keys.add(c.key());saved.edit().putString(preference("favourites"),Favourites.save(NetworkCatalogue.keeping(keys,chosen()))).apply();}
-        else {List<String> keys=rows==NetworkStage.Rows.MAIN?NetworkCatalogue.main(all,list):NetworkCatalogue.within(all,list);
-            saved.edit().putString(preference("custom-order"),Favourites.save(NetworkCatalogue.keeping(keys,Favourites.read(saved.getString(preference("custom-order"),""))))).putString(preference("order"),"CUSTOM").apply();}
-        syncStage();
-    }
-    /** One channel was carried elsewhere: into the numbered ones it gets a number, out of them it loses it. */
-    private void moved(Channel channel){
-        NetworkStage.Rows rows=stage.listed();List<Channel> list=new ArrayList<>(stage.lifted());
-        if(rows!=NetworkStage.Rows.MULTIPLEX){
-            // Another order on the screen than the numbered one: those numbers are gone with it.
-            List<String> keys=rows!=NetworkStage.Rows.FAVOURITES&&order()!=NetworkCatalogue.Order.CUSTOM?new ArrayList<>():picked(rows);
-            int count=NetworkCatalogue.numbered(listed(rows,ordered()),keys);keys.remove(channel.key());if(stage.liftedAt()<count)keys.add(channel.key());
-            picked(rows,keys);
-        }
-        keepOrder(rows,ordered(),list);
-    }
-    /** A station that moved to another multiplex has a new address: it is found by its name and keeps its place. */
-    private void followNames(){
-        Map<String,String> names=new LinkedHashMap<>();
-        for(String line:Favourites.read(saved.getString(preference("names"),""))){String[] parts=line.split("\t",2);if(parts.length==2)names.put(parts[0],parts[1]);}
-        SharedPreferences.Editor edit=saved.edit();
-        for(String kept:new String[]{"custom-order","favourites","numbered-MAIN","numbered-FAVOURITES","numbered-RADIOS","ct1-region"}){
-            String raw=saved.getString(preference(kept),"");if(raw.isEmpty())continue;
-            edit.putString(preference(kept),Favourites.save(NetworkCatalogue.followed(Favourites.read(raw),names,stageChannels)));
-        }
-        for(Channel c:stageChannels)names.put(c.key(),c.name());
-        List<String> lines=new ArrayList<>();names.forEach((key,name)->lines.add(key+"\t"+name));
-        edit.putString(preference("names"),Favourites.save(lines)).apply();
-    }
     private void forgetGuides(){guides=new GuideMemory();guideRead.clear();guidesRead=0;}
     private void learn(Map<String,List<ReceiverClient.Programme>> read){
         long now=System.currentTimeMillis();if(!read.isEmpty())guidesRead=now;
         for(var entry:read.entrySet())guides.learn("enigma:"+entry.getKey(),NetworkChannels.guide(entry.getValue()),now);
-        stage.guides(guides.all());
+        stage.guides(guides());
     }
     /** The receiver learns new programmes all day; without this the guide would run out while watching. */
     private void refreshGuide(){
@@ -323,64 +289,87 @@ import java.util.function.Consumer;
         task(guideIo,()->c.batchGuide(group),read->{if(ticket==groupTicket){learn(read);redrawStage();}},e->{});
         Channel watched=stage.current();if(watched!=null)fillVisibleGuide(ticket,List.of(watched));
     }
-    private void fillVisibleGuide(int ticket,List<Channel> visible){
+    private boolean radiosComing;private int radiosTold=-1;
+    /**
+     * First what is on everywhere, then the whole week one after another. The receiver answers one question at a time,
+     * so the long ones may go only after the short ones.
+     */
+    private void fillRadios(int ticket){
+        ReceiverClient c=client;List<Channel> radios=stage.radios();
+        if(c==null||radiosComing||radios.isEmpty())return;
+        if(radiosTold==ticket){fillVisibleGuide(guideIo,ticket,radios);return;}
+        List<ReceiverClient.Service> services=new ArrayList<>();
+        for(Channel one:radios){var service=stageServices.get(NetworkChannels.ref(one));if(service!=null&&!service.online())services.add(service);}
+        radiosComing=true;
+        task(io,()->{
+            Map<String,List<ReceiverClient.Programme>> read=new HashMap<>();
+            for(var service:services)try{read.put(service.ref(),c.nowAndNext(service));}catch(IOException silent){}
+            return read;
+        },read->{
+            radiosComing=false;radiosTold=ticket;if(ticket!=groupTicket)return;
+            learn(read);redrawStage();fillVisibleGuide(guideIo,ticket,radios);
+        },e->radiosComing=false);
+    }
+    private void fillVisibleGuide(int ticket,List<Channel> visible){fillVisibleGuide(io,ticket,visible);}
+    private void fillVisibleGuide(ExecutorService io,int ticket,List<Channel> visible){
         ReceiverClient c=client;long now=System.currentTimeMillis();
         for(Channel channel:visible){
             Long read=guideRead.get(channel.key());ReceiverClient.Service service=stageServices.get(NetworkChannels.ref(channel));
-            if(service==null||read!=null&&now-read<GUIDE_WHOLE)continue;
+            if(service==null||service.online()||read!=null&&now-read<GUIDE_WHOLE)continue;
             guideRead.put(channel.key(),now);
-            task(()->c.epg(service),data->{if(ticket==groupTicket){learn(Map.of(service.ref(),data));redrawStage();}},e->guideRead.remove(channel.key(),now));
+            task(io,()->c.epg(service),data->{if(ticket==groupTicket){learn(Map.of(service.ref(),data));redrawStage();}},e->guideRead.remove(channel.key(),now));
         }
     }
     private void renderStage(){
         boolean plays=overlayView!=null&&playback!=null&&playback.getParent()==root;
         if(!plays){stageView=null;state=null;root.removeAllViews();root.setBackgroundResource(R.drawable.backdrop);}
-        stage.badge(snapshot==null?"Enigma2":snapshot.device().optString("model","Enigma2"),selectedGroup==null?"":allGroups?"Všechny skupiny":selectedGroup.name(),notification);if(stage.isReceiverTab())syncSettings();
+        stage.badge(snapshot==null?"Enigma2":snapshot.device().optString("model","Enigma2"),selectedGroup==null?"":groupName(),notification);if(stage.isSettingsTab())syncSettings();
         // The picture goes on, large or small, and its own overlay draws the pages.
         if(plays){redrawStage();return;}
         stageView=new NetworkStageView(this,stage,networkLogos);root.addView(stageView,new FrameLayout.LayoutParams(MATCH,MATCH));stageView.requestFocus();}
     private void redrawStage(){
         // The station's own banner would show through our panels.
-        if(web!=null&&stage!=null)web.covered(stage.over()!=NetworkStage.Over.NONE||stage.menu()!=null||stage.about()!=null);
-        if(stage!=null&&stage.isReceiverTab())syncSettings();
+        if(web!=null&&stage!=null)web.covered((radioPlays()?stage.over()==NetworkStage.Over.LIST:stage.over()!=NetworkStage.Over.NONE)||stage.menu()!=null||stage.about()!=null);
+        if(stage!=null)stage.paged(radioPlays()&&web!=null&&web.seen());
+        if(stage!=null&&stage.isSettingsTab())syncSettings();
         place();
         if(stageView!=null)stageView.invalidate();if(overlayView!=null)overlayView.invalidate();}
-    private Channel networkChannel(ReceiverClient.Service service){Channel visible=stage.byKey("enigma:"+service.ref());if(visible!=null)return visible;for(Channel c:NetworkCatalogue.numberedViews(ordered(),saved.getString(preference("ct1-region"),"")))if(NetworkChannels.ref(c).equals(service.ref()))return c;return null;}
+    private Channel networkChannel(ReceiverClient.Service service){Channel visible=stage.byKey(NetworkChannels.key(service));if(visible!=null)return visible;for(Channel c:NetworkCatalogue.numberedViews(lineup.ordered(),lineup.regions()))if(NetworkChannels.ref(c).equals(service.ref()))return c;return null;}
     /** The page with everything that can be set. */
     private void manage(){if(page!=0){show(0);}stage.homeTab();if(stageView==null)renderStage();redrawStage();}
     private static Menu.Row row(String section,String title,String detail,Menu.Mark mark,Runnable run){return new Menu.Row(section,title,detail,mark,run);}
     private static Menu.Mark mark(boolean chosen){return chosen?Menu.Mark.CHOSEN:Menu.Mark.OTHER;}
     private void open(String title,String sub,List<Menu.Row> rows){stage.menu(new Menu(title,sub,"OK vybrat · Zpět zavřít",rows));redrawStage();}
     private void syncSettings(){
-        String picture="OBRAZ A ZVUK",channel="KANÁLY",box="PŘIJÍMAČ";boolean described=saved.getBoolean("described",false);
-        String region=saved.getString(preference("ct1-region"),"");Channel chosen=null;for(Channel c:stageChannels)if(c.key().equals(region))chosen=c;
+        String picture="OBRAZ A ZVUK",channel="KANÁLY",box="PŘIJÍMAČ",net="Z INTERNETU";boolean described=saved.getBoolean("described",false);
         List<Menu.Row> rows=new ArrayList<>();
         rows.add(row(picture,"Vylepšení obrazu",switch(sharpMode()){case OFF->"Vypnuto";case ON->"Zapnuto pro kanály 540p";default->"Porovnání vlevo a vpravo";},Menu.Mark.NONE,this::pictureDialog));
         rows.add(row(picture,"Popis pro nevidomé",described?"Zapnutý, kde ho stanice vysílá":"Vypnutý",described?Menu.Mark.ON:Menu.Mark.OFF,()->describe(!described)));
-        rows.add(row(channel,"Skupina kanálů",allGroups||selectedGroup==null?"Všechny skupiny":selectedGroup.name(),Menu.Mark.NONE,this::chooseGroup));
-        rows.add(row(channel,"Řazení",orderName(),Menu.Mark.NONE,this::orderDialog));
-        rows.add(row(channel,"Region ČT1",chosen==null?"Automaticky":chosen.name(),Menu.Mark.NONE,this::chooseRegion));
+        rows.add(row(channel,"Skupiny kanálů",groupName(),Menu.Mark.NONE,this::chooseGroup));
+        rows.add(row(channel,"Řazení",lineup.orderName(),Menu.Mark.NONE,lineup::orderMenu));
+        rows.add(row(channel,"Regionální stanice",lineup.regionState(),Menu.Mark.NONE,lineup::regionsMenu));
+        rows.add(row(channel,"Loga stanic",lineup.logoState(),Menu.Mark.NONE,lineup::logosMenu));
         rows.add(row(channel,"Obnovit seznam","Po novém ladění přijímače",Menu.Mark.NONE,this::reloadCatalogue));
         rows.add(row(box,"Ovladač přijímače","Jeho obrazovka, menu a ladění",Menu.Mark.NONE,()->show(3)));
         rows.add(row(box,"Stav a signál","Tunery a údaje přijímače",Menu.Mark.NONE,()->show(2)));
         rows.add(row(box,"Nahrávky a časovače","Jen k prohlížení",Menu.Mark.NONE,()->show(4)));
         rows.add(row(box,"Připojení",client==null?"Nepřipojeno":saved.getString("address",""),Menu.Mark.NONE,()->show(5)));
         rows.add(row(box,"Anténa tohoto zařízení","Vlastní tuner, když ho má",Menu.Mark.NONE,this::aerial));
+        rows.add(row(net,"IPTV playlisty",internet.listState(),Menu.Mark.NONE,internet::listsMenu));
+        rows.add(row(net,"Program z internetu",internet.guideState(),Menu.Mark.NONE,internet::guideMenu));
         stage.settings(rows,!notification.isEmpty()?notification:"Připojeno  ·  "+stageServices.size()+" stanic");
     }
     private void aerial(){new AlertDialog.Builder(this).setTitle("Anténa tohoto zařízení").setMessage("Otevřít režim s vlastním tunerem televizoru? Tuner se otevře až při výběru kanálu.").setPositiveButton("Otevřít",(d,w)->startActivity(new Intent(this,TvActivity.class))).setNegativeButton("Zrušit",null).show();}
     private void stationMenu(Channel channel){
         ReceiverClient.Service service=stageServices.get(NetworkChannels.ref(channel));if(service==null)return;
-        List<String> current=chosen();boolean liked=current.contains(channel.key());
         List<Menu.Row> rows=new ArrayList<>();Menu.Mark none=Menu.Mark.NONE;String seen="STANICE",list="SEZNAM";
         rows.add(row(seen,"Přehrát","",none,()->requestPlay(service)));
         rows.add(row(seen,"O pořadu","Popis a co bude dál",none,()->stage.tell(channel)));
-        if(channel.kind()==Channel.Kind.TV)rows.add(row(seen,"Oblíbená",liked?"Je mezi oblíbenými":"Není mezi oblíbenými",liked?Menu.Mark.ON:Menu.Mark.OFF,()->{List<String> next=new ArrayList<>(current);if(!next.remove(channel.key()))next.add(channel.key());saved.edit().putString(preference("favourites"),Favourites.save(next)).apply();syncStage();}));
-        if(Names.region(Names.clean(channel.name()))!=null)rows.add(row(seen,"Region ČT1","",none,this::chooseRegion));
-        rows.add(row(seen,"Přepnout přímo přijímač","Změní stanici na boxu, ne tady",none,()->requestZap(service)));
-        rows.add(row(list,"Přesunout v seznamu","šipkami nahoru a dolů, OK položí",none,()->stage.lift(channel)));
-        rows.add(row(list,"Řazení kanálů",orderName(),none,this::orderDialog));
-        rows.add(row(list,"Skupina kanálů","",none,this::chooseGroup));
+        online(rows,seen,channel);
+        lineup.channelRows(rows,seen,channel);
+        if(!service.online())rows.add(row(seen,"Přepnout přímo přijímač","Změní stanici na boxu, ne tady",none,()->requestZap(service)));
+        lineup.listRows(rows,list,channel);
+        rows.add(row(list,"Skupiny kanálů",groupName(),none,this::chooseGroup));
         open(channel.name(),"",rows);
     }
     private boolean stageKeys(){return stageView!=null&&stageView.getParent()==root||overlayView!=null&&overlayView.getParent()==playback;}
@@ -391,14 +380,15 @@ import java.util.function.Consumer;
         case MENU->stationMenu(action.channel());
         case TRACKS->tracksDialog();
         case MANAGE->manage();
-        case ORDER->orderDialog();
+        case ORDER->lineup.orderMenu();
         case HBBTV->pressRed();
-        case ARRANGED->arranged();
-        case MOVED->moved(action.channel());
-        case VIEW_CHANGED->persistCatalogueView();
-        default->{if(stage.isReceiverTab()){}else if(stage.playing()!=null&&stage.over()==NetworkStage.Over.INFO){ui.removeCallbacks(hideOverlay);ui.postDelayed(hideOverlay,5000);}Channel selected=stage.focused();if(selected!=null)fillVisibleGuide(groupTicket,List.of(selected));
+        case ARRANGED->lineup.arranged();
+        case MOVED->lineup.moved(action.channel());
+        case VIEW_CHANGED->lineup.keepView();
+        default->{if(stage.isSettingsTab()){}else if(stage.playing()!=null&&stage.over()==NetworkStage.Over.INFO){ui.removeCallbacks(hideOverlay);ui.postDelayed(hideOverlay,5000);}
             // The guide of the group knows only television.
-            if(stage.radiosOpen())fillVisibleGuide(groupTicket,stage.radios());}
+            if(stage.radiosOpen())fillRadios(groupTicket);
+            else{Channel selected=stage.focused();if(selected!=null)fillVisibleGuide(groupTicket,List.of(selected));}}
     }redrawStage();}
     @Override public boolean dispatchKeyEvent(KeyEvent event){int code=event.getKeyCode();boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
         if(consumeUp==code&&!down){consumeUp=-1;return true;}
@@ -414,14 +404,44 @@ import java.util.function.Consumer;
     }
     private void select(ReceiverClient.Service service){int t=++epgTicket;selected=service;programmes.clear();epgError="";render();ReceiverClient c=client;if(!service.playable())return;task(()->c.epg(service),v->{if(epgTicket!=t)return;programmes.addAll(v);if(playback==null&&(page==0||page==1))render();},e->{if(epgTicket!=t)return;epgError=reason(e);if(playback==null&&(page==0||page==1))render();});}
     /** After receiver-side rescan, reload both bouquet listing and current channel membership. No retune command. */
-    private void reloadCatalogue(){if(client==null)return;ReceiverClient c=client;ReceiverClient.Service previous=selectedGroup;announce("Obnovuji skupiny a stanice z přijímače…");task(c::bouquets,v->{groups.clear();groups.addAll(v);page=0;exitDirect(false);stopScreen();remoteArmed=false;if(defaultCatalogue)allGroups=NetworkCatalogue.currentGroup(groups,false)==null;ReceiverClient.Service group=defaultCatalogue?initialGroup():groups.stream().filter(x->previous!=null&&x.ref().equals(previous.ref())).findFirst().orElse(initialGroup());if(group!=null)loadGroup(group);else{channels.clear();programmes.clear();selectedGroup=null;selected=null;announce("Přijímač nenabídl žádné skupiny.");render();}},e->announce(reason(e)));}
+    private void reloadCatalogue(){if(client==null)return;ReceiverClient c=client;announce("Obnovuji skupiny a stanice z přijímače…");task(c::bouquets,v->{groups.clear();groups.addAll(v);page=0;exitDirect(false);stopScreen();remoteArmed=false;recallGroups();ReceiverClient.Service group=initialGroup();if(group!=null)loadGroup(group);else{channels.clear();programmes.clear();selectedGroup=null;selected=null;announce("Přijímač nenabídl žádné skupiny.");render();}},e->announce(reason(e)));}
     private void chooseGroup(){
         if(groups.isEmpty()){announce("Přijímač neposkytl žádné skupiny.");return;}
-        List<Menu.Row> rows=new ArrayList<>();rows.add(row("","Všechny skupiny","",mark(allGroups),()->group(true,initialGroup())));
-        for(var g:groups)rows.add(row("",g.name(),"",mark(!allGroups&&selectedGroup!=null&&g.ref().equals(selectedGroup.ref())),()->group(false,g)));
-        if(stageView==null&&overlayView==null){show(0);}open("Skupina kanálů","Tak, jak je má přijímač",rows);
+        ReceiverClient c=client;int ticket=groupTicket;announce("Zjišťuji, co je ve skupinách…");
+        task(()->{
+            Map<String,String> inside=new LinkedHashMap<>();
+            for(var g:new ArrayList<>(groups)){try{
+                List<String> names=new ArrayList<>();for(var one:c.channels(g))if(one.playable())names.add(Names.clean(one.name()));
+                inside.put(g.ref(),names.isEmpty()?NOTHING:names.size()+" stanic · "+String.join(", ",names.subList(0,Math.min(4,names.size()))));
+            }catch(Exception unknown){inside.put(g.ref(),"");}}
+            return inside;
+        },inside->{
+            if(client!=c||ticket!=groupTicket)return;announce("");
+            java.util.Set<String> chosen=new java.util.LinkedHashSet<>();
+            for(var g:!pickedGroups.isEmpty()?pickedGroups:ReceiverGroups.suggested(groups))chosen.add(g.ref());
+            if(stageView==null&&overlayView==null)show(0);
+            List<String> silent=new ArrayList<>();for(var one:inside.entrySet())if(one.getValue().equals(NOTHING))silent.add(one.getKey());
+            List<ReceiverClient.Service> offered=ReceiverGroups.offered(groups,silent,chosen);
+            if(offered.isEmpty()){announce("V přijímači není skupina, kterou by šlo přehrát.");return;}
+            groupMenu(offered,inside,chosen,0);
+        },e->announce(reason(e)));
     }
-    private void group(boolean every,ReceiverClient.Service group){defaultCatalogue=false;allGroups=every;loadGroup(group);}
+    private static final String NOTHING="nic k přehrání";
+    /** One group or more; nothing changes until it is confirmed. */
+    private void groupMenu(List<ReceiverClient.Service> all,Map<String,String> inside,java.util.Set<String> chosen,int at){
+        List<Menu.Row> rows=new ArrayList<>();
+        for(int i=0;i<all.size();i++){var g=all.get(i);int here=i;boolean on=chosen.contains(g.ref());
+            rows.add(row("",g.name(),inside.getOrDefault(g.ref(),""),on?Menu.Mark.ON:Menu.Mark.OFF,()->{if(!chosen.remove(g.ref()))chosen.add(g.ref());groupMenu(all,inside,chosen,here);}));}
+        List<ReceiverClient.Service> picked=ReceiverGroups.picked(all,chosen);
+        rows.add(row("HOTOVO","Použít výběr",picked.isEmpty()?"vyberte aspoň jednu":ReceiverGroups.groupsName(picked,groups.size()),Menu.Mark.NONE,()->{if(picked.isEmpty())groupMenu(all,inside,chosen,all.size());else useGroups(picked);}));
+        open("Které kanály ukázat?","Skupiny z přijímače, můžete zapnout i víc",rows);
+        for(int i=0;i<at;i++)stage.menu().key(Keys.Key.DOWN,true,1);
+        redrawStage();
+    }
+    private void useGroups(List<ReceiverClient.Service> picked){
+        List<String> refs=new ArrayList<>();for(var g:picked)refs.add(g.ref());
+        saved.edit().putString(preference("groups"),Favourites.save(refs)).apply();recallGroups();loadGroup(initialGroup());
+    }
     private ReceiverClient.Programme now(){long t=Instant.now().getEpochSecond();return programmes.stream().filter(p->p.start()<=t&&p.end()>t).findFirst().orElse(null);}
     private String time(long sec){return DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(sec));}
     private void tvPage(){if(!requireReceiver())return;head("Živé vysílání","Původní obraz z Enigmy · OK vybere, další OK přehraje · výběr nepřepíná box");pair(content,(selectedGroup==null?"Vybrat skupinu":"▾  "+selectedGroup.name()),this::chooseGroup,"Obnovit stanice",this::reloadCatalogue);gap(content,8);
@@ -464,16 +484,19 @@ import java.util.function.Consumer;
     /** Asked once for this receiver, and kept. */
     private void requestPlay(ReceiverClient.Service service){
         if(!service.playable())return;
-        if(live!=null&&stage.back(new Channel(0,"enigma:"+service.ref(),"",service.name(),"","",true,true,0,0,false))){enlarge();return;}
-        if(agreed()){openPlayback(service);return;}
+        if(live!=null&&stage.back(new Channel(0,NetworkChannels.key(service),"",service.name(),"","",true,true,0,0,false))){enlarge();return;}
+        if(service.online()||agreed()){openPlayback(service);return;}
         new AlertDialog.Builder(this).setTitle("Sledovat z přijímače?")
             .setMessage("Přehrávání obsadí tuner přijímače a při změně multiplexu ho přeladí, takže se změní i stanice na jeho vlastním výstupu. Když nahrává, někomu vysílá nebo brzy začne časovač, nepřeladí se.\n\nStanice si k obrazu načtou z internetu svou stránku HbbTV, stejně jako v běžné televizi.\n\nZeptám se jen jednou.")
             .setPositiveButton("Povolit",(d,w)->{saved.edit().putBoolean(preference("agreed"),true).apply();openPlayback(service);}).setNegativeButton("Zrušit",null).show();
     }
     private boolean agreed(){return saved.getBoolean(preference("agreed"),false);}
     private void playLast(){
-        resume=false;ReceiverClient.Service last=stageServices.get(saved.getString(preference("last"),""));
-        if(last!=null&&agreed()&&!compact&&live==null&&!playbackPending)openPlayback(last);
+        String key=saved.getString(preference("last"),"");ReceiverClient.Service last=stageServices.get(key);
+        // The playlists are read a moment after the receiver.
+        if(last==null&&key.startsWith(Channel.ONLINE)&&guidesRead==0)return;
+        resume=false;
+        if(last!=null&&(last.online()||agreed())&&!compact&&live==null&&!playbackPending)openPlayback(last);
     }
     private void numbered(){Channel channel=stage.typed();redrawStage();if(channel!=null)stageAction(new NetworkStage.Act(NetworkStage.Do.PLAY,channel));}
     private void openPlayback(ReceiverClient.Service service){
@@ -496,6 +519,11 @@ import java.util.function.Consumer;
         ui.postDelayed(()->{if(!closed&&ticket==playbackTicket)preparePlayback(c,service,ticket,near);},0);
     }
     private void preparePlayback(ReceiverClient c,ReceiverClient.Service service,int ticket,boolean near){
+        if(service.online()){
+            Playlist.Station station=internet.station(service.ref());playbackPending=false;
+            if(station==null)stopPlayback(true);else startPlayer(OnlineFeed.of(service.ref(),station),service,compatiblePreferred);
+            return;
+        }
         playIo.execute(()->{
             try{
                 StreamHandoff.check(()->ticket==playbackTicket);Thread.sleep(180);StreamHandoff.check(()->ticket==playbackTicket);
@@ -532,11 +560,11 @@ import java.util.function.Consumer;
     }
     private void loadStream(ReceiverClient c,ReceiverClient.Service service,int ticket)throws IOException{
         StreamHandoff.check(()->ticket==playbackTicket);URI uri=c.stream(service);
-        ui.post(()->{if(!closed&&ticket==playbackTicket){playbackPending=false;startPlayer(c,uri,service,compatiblePreferred);}});
+        ui.post(()->{if(!closed&&ticket==playbackTicket){playbackPending=false;startPlayer(new ReceiverFeed(c,uri,NetworkChannels.number(service.ref(),3)),service,compatiblePreferred);}});
     }
     private void playbackFailure(int ticket,Exception e){ui.post(()->{if(!closed&&ticket==playbackTicket){stopPlayback(true);announce(reason(e));}});}
-    private void startPlayer(ReceiverClient c,URI uri,ReceiverClient.Service service,boolean compatible){
-        final int ticket=playbackTicket;mediaSignal="";pageAddress=null;notification="";
+    private void startPlayer(Feed feed,ReceiverClient.Service service,boolean compatible){
+        final int ticket=playbackTicket;mediaSignal=service.online()?"z internetu":"";pageAddress=null;notification="";
         Channel channel=networkChannel(service);boolean lean=!compact&&channel!=null;
         try{
             boolean ready=lean&&playback!=null&&overlayView!=null;
@@ -545,19 +573,19 @@ import java.util.function.Consumer;
                 overlayView=null;playback=new FrameLayout(this);playback.setBackgroundColor(Color.BLACK);root.addView(playback,new FrameLayout.LayoutParams(MATCH,MATCH));
             }
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);Refresh.television(this);
-            int number=NetworkChannels.number(service.ref(),3);boolean small=!service.name().toUpperCase(Locale.ROOT).contains("HD");
+            boolean small=!service.name().toUpperCase(Locale.ROOT).contains("HD");
             LivePlayer.Watcher watcher=new LivePlayer.Watcher(){
                 private boolean on(){return !closed&&ticket==playbackTicket&&live!=null;}
                 @Override public void picture(){if(on())pictured();}
                 @Override public void facts(){if(on())updatePlaybackFacts(service);}
-                @Override public void page(String url){if(on()&&pageAddress==null){pageAddress=url;Events.add("broadcast page "+url);}}
+                @Override public void page(String url){if(on()&&pageAddress==null&&!service.online()){pageAddress=url;Events.add("broadcast page "+url);if(radioPlays()){ui.removeCallbacks(openPage);ui.postDelayed(openPage,PAGE_AFTER);}}}
                 @Override public void waiting(){if(on())say("Příjem vypadl, obnovuji ho…");}
-                @Override public void lost(boolean decoder,String code){if(on())playerLost(c,uri,service,compatible,decoder,code);}
+                @Override public void lost(boolean decoder,String code){if(on())playerLost(feed,service,compatible,decoder,code);}
                 @Override public void plain(String why){if(on()){sharpen(SharpPicture.Mode.OFF);say("Vylepšení obrazu se vypnulo: "+why);}}
             };
-            if(live!=null)live.change(uri,number,small,watcher);
+            if(live!=null)live.change(feed,small,watcher);
             else{
-                live=new LivePlayer(this,c,uri,number,compatible,small,watcher);live.view.setUseController(!lean);playback.addView(live.view,0,new FrameLayout.LayoutParams(MATCH,MATCH));
+                live=new LivePlayer(this,feed,compatible,small,watcher);live.view.setUseController(!lean);playback.addView(live.view,0,new FrameLayout.LayoutParams(MATCH,MATCH));
                 if(lean){curtain=new View(this);curtain(service);playback.addView(curtain,1,new FrameLayout.LayoutParams(MATCH,MATCH));}
                 placed=null;place();
             }
@@ -566,7 +594,7 @@ import java.util.function.Consumer;
             if(lean){
                 if(!ready){stage.play(channel);overlayView=new NetworkStageView(this,stage,networkLogos);overlayView.setTranslationZ(2);playback.addView(overlayView,new FrameLayout.LayoutParams(MATCH,MATCH));}
                 if(web==null&&channel.kind()==Channel.Kind.TV)ui.post(()->{if(!closed&&ticket==playbackTicket)browser();});
-                stage.note("Načítám obraz…");overlayView.requestFocus();redrawStage();
+                stage.note(service.radio()?"Načítám zvuk…":"Načítám obraz…");overlayView.requestFocus();redrawStage();
             }else{
                 LinearLayout bar=horiz();bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(10),dp(8),dp(10),dp(8));bar.setBackground(box(0xcc0a1220,0,LINE,0));
                 Button back=button("◀  Zpět",()->stopPlayback(true));bar.addView(back);bar.addView(label("  "+service.name(),17,INK,true),new LinearLayout.LayoutParams(0,WRAP,1));
@@ -574,7 +602,7 @@ import java.util.function.Consumer;
             }
             saved.edit().putString(preference("last"),service.ref()).apply();
             if(service.radio()&&lean)ui.postDelayed(()->{if(ticket==playbackTicket&&stage!=null){stage.note("");redrawStage();}},4000);
-            refreshPlaybackSignal(c,service,ticket);
+            if(!service.online())refreshPlaybackSignal(client,service,ticket);
         }catch(RuntimeException e){Events.add("player "+e);stopPlayback(true);announce("Přehrávač se nespustil.");}
     }
     /** Between two channels: the player is kept, behind a curtain so that the last picture does not stay standing. */
@@ -600,7 +628,7 @@ import java.util.function.Consumer;
     /** From the whole screen to the pages, the channel plays on in a corner of them. */
     private void shrink(){
         cancelStageHold();ui.removeCallbacks(hideOverlay);String address=pageAddress;leavePage();pageAddress=address;
-        page=0;renderStage();Channel focused=stage.focused();if(focused!=null)fillVisibleGuide(groupTicket,List.of(focused));
+        page=0;renderStage();Channel focused=stage.focused();if(stage.radiosOpen())fillRadios(groupTicket);else if(focused!=null)fillVisibleGuide(groupTicket,List.of(focused));
     }
     private void enlarge(){
         redrawStage();updatePlaybackFacts(stageServices.get(NetworkChannels.ref(stage.playing())));
@@ -615,11 +643,11 @@ import java.util.function.Consumer;
         else web.presenting(stage.playing());
     }
     private void say(String text){if(overlayView==null)return;stage.note(text);redrawStage();ui.removeCallbacks(hideOverlay);ui.postDelayed(hideOverlay,5000);}
-    private void playerLost(ReceiverClient c,URI uri,ReceiverClient.Service service,boolean compatible,boolean decoder,String code){
+    private void playerLost(Feed feed,ReceiverClient.Service service,boolean compatible,boolean decoder,String code){
         AlertDialog.Builder error=new AlertDialog.Builder(this).setTitle("Přehrávání se nezdařilo")
-            .setMessage(decoder?"Toto zařízení nedokázalo dekódovat obraz.\n"+code:"Přijímač přestal posílat obraz a nepodařilo se ho obnovit. Možná je vypnutý, nemá signál nebo je tuner obsazený.\n"+service.identity()+"\n"+code)
+            .setMessage(decoder?"Toto zařízení nedokázalo dekódovat obraz.\n"+code:service.online()?"Stanice z internetu neodpovídá nebo ji adresa v playlistu nedovoluje přehrát.\n"+code:"Přijímač přestal posílat obraz a nepodařilo se ho obnovit. Možná je vypnutý, nemá signál nebo je tuner obsazený.\n"+service.identity()+"\n"+code)
             .setNegativeButton("Zavřít",(d,w)->stopPlayback(true)).setOnCancelListener(d->stopPlayback(true));
-        if(decoder&&!compatible)error.setPositiveButton("Kompatibilní dekodér",(d,w)->{compatiblePreferred=true;stopPlayback(false);startPlayer(c,uri,service,true);});
+        if(decoder&&!compatible)error.setPositiveButton("Kompatibilní dekodér",(d,w)->{compatiblePreferred=true;stopPlayback(false);startPlayer(feed,service,true);});
         else if(!decoder)error.setPositiveButton("Zkusit znovu",(d,w)->openPlayback(service));
         AlertDialog shown=error.create();playerErrorDialog=shown;shown.setOnDismissListener(d->{if(playerErrorDialog==shown)playerErrorDialog=null;});shown.show();
     }
@@ -632,13 +660,39 @@ import java.util.function.Consumer;
         if(web==null)try{web=new HbbtvView(this,new Around());web.loadUrl("about:blank");Events.add("browser ready");}catch(RuntimeException none){Events.add("no browser: "+none);return false;}
         return true;
     }
+    /** What was chosen under "Živě online" while the channel's own page was not there yet. */
+    private String visit="",visitOn="";
+    private long visitAsked;
+    private void online(List<Menu.Row> rows,String section,Channel channel){
+        List<Hbbtv.Online> there=Hbbtv.online(channel);if(there.isEmpty())return;
+        StringBuilder names=new StringBuilder();for(var one:there)names.append(names.length()==0?"":", ").append(one.name());
+        rows.add(row(section,"Živě online",names.toString(),Menu.Mark.NONE,()->{
+            if(there.size()==1){goOnline(channel,there.get(0));return;}
+            List<Menu.Row> choice=new ArrayList<>();for(var one:there)choice.add(row("",one.name(),one.detail(),Menu.Mark.NONE,()->goOnline(channel,one)));
+            open("Živě online","Z internetu, ze stránky stanice",choice);}));
+    }
+    /** The page lies over a channel, so that one plays first; closing the page leads back to it. */
+    private void goOnline(Channel channel,Hbbtv.Online one){
+        ReceiverClient.Service service=stageServices.get(NetworkChannels.ref(channel));if(service==null)return;
+        visit=one.url();visitOn=channel.key();visitAsked=SystemClock.elapsedRealtime();
+        boolean on=stage.playing()!=null&&stage.playing().key().equals(channel.key())&&live!=null&&!playbackPending;
+        if(!on){requestPlay(service);on=stage.playing()!=null&&stage.playing().key().equals(channel.key())&&live!=null&&!playbackPending&&web!=null&&web.open();}
+        if(on){ui.removeCallbacks(openPage);openPage();visited();}
+    }
+    private void visited(){
+        if(visit.isEmpty()||web==null||!web.open()||stage.playing()==null)return;
+        String url=visit;visit="";
+        if(!stage.playing().key().equals(visitOn)||SystemClock.elapsedRealtime()-visitAsked>VISIT_WAITS)return;
+        stage.hideInfo();web.visit(url);redrawStage();
+    }
+    private boolean radioPlays(){Channel on=stage==null?null:stage.playing();return on!=null&&on.kind()==Channel.Kind.RADIO;}
     private void openPage(){
         Channel channel=stage.playing();if(channel==null||live==null||overlayView==null||web!=null&&web.open())return;
-        String address=Hbbtv.page(channel);if(address==null&&channel.kind()==Channel.Kind.TV)address=Hbbtv.address(pageAddress);
+        String address=Hbbtv.address(channel,pageAddress);
         if(address==null)return;
         if(!browser())return;
         if(web.getParent() instanceof ViewGroup old)old.removeView(web);
-        playback.addView(web,playback.indexOfChild(overlayView),new FrameLayout.LayoutParams(MATCH,MATCH));web.open(channel,address);
+        playback.addView(web,playback.indexOfChild(overlayView),new FrameLayout.LayoutParams(MATCH,MATCH));web.open(channel,address);visited();
         updatePlaybackFacts(stageServices.get(NetworkChannels.ref(channel)));
     }
     /** The channel goes, the browser stays for the next one. */
@@ -649,7 +703,7 @@ import java.util.function.Consumer;
     private void closeWeb(){if(web==null)return;leavePage();web.destroy();web=null;}
     private final class Around implements HbbtvView.Television{
         @Override public void picture(int x,int y,int width,int height){
-            if(live==null||playback==null||playback.getWidth()==0||stage.behind()!=null)return;
+            if(live==null||playback==null||playback.getWidth()==0||stage.behind()!=null||radioPlays())return;
             boolean whole=x==0&&y==0&&width==1280&&height==720;float scale=playback.getWidth()/1280f;
             FrameLayout.LayoutParams at=new FrameLayout.LayoutParams(whole?MATCH:Math.round(width*scale),whole?MATCH:Math.round(height*scale));
             at.leftMargin=Math.round(x*scale);at.topMargin=Math.round(y*scale);live.view.setLayoutParams(at);
@@ -658,14 +712,18 @@ import java.util.function.Consumer;
         }
         /** Pages switch this there and back within a moment; only the last word counts. */
         @Override public void suspend(boolean on){silence=on;ui.removeCallbacks(hush);ui.postDelayed(hush,HUSH);}
-        @Override public void gone(String why){Events.add(why);picture(0,0,1280,720);closeWeb();suspend(false);}
+        @Override public void gone(String why){Events.add(why);picture(0,0,1280,720);closeWeb();suspend(false);changed();}
+        @Override public void changed(){ui.removeCallbacks(pageChanged);ui.post(pageChanged);}
     }
+    private final Runnable pageChanged=this::pageChanged;
+    private void pageChanged(){Channel on=stage==null?null:stage.playing();if(!closed&&on!=null)updatePlaybackFacts(stageServices.get(NetworkChannels.ref(on)));}
     private void hush(){if(live!=null)live.silent(silence);}
     /** Remotes without coloured keys: holding OK is the red one. */
     private void pressRed(){
         if(web==null||!web.open()){say("Tahle stanice teď HbbTV nenabízí.");return;}
         if(!web.ready()){say("Stránka stanice se ještě načítá, zkuste to za chvíli.");return;}
-        colour(403);
+        if(!web.offers()){say("Tahle stanice teď HbbTV nenabízí.");return;}
+        web.ask();colour(403);
     }
     private void colour(int code){if(web==null||!web.wants(code))return;stage.hideInfo();redrawStage();web.key(true,code);web.key(false,code);}
     /** An open menu takes everything but the volume and the like. */
@@ -676,7 +734,9 @@ import java.util.function.Consumer;
     }
     /** What the page asked for goes to it. Channel keys never do, and holding Back always leads out of it. */
     private boolean toPage(KeyEvent event,int key){
+        if(!web.seen())return false;
         int code=Hbbtv.code(key),repeat=event.getRepeatCount();boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
+        if(code==Hbbtv.BACK&&down&&repeat==0&&!stage.covering()&&web.atRadio()){consumeUp=key;web.restart();return true;}
         if(code==13&&(webOk||down&&repeat==0&&web.wants(13)&&!stage.covering())){
             if(down&&repeat==0){webOk=true;webHeld=false;}
             else if(down&&!webHeld&&event.getEventTime()-event.getDownTime()>=HOLD_OK_MS){webHeld=true;coloursDialog();}
@@ -691,7 +751,7 @@ import java.util.function.Consumer;
     }
     private void colours(List<Menu.Row> rows,String section){
         String[] names={"Červené","Zelené","Žluté","Modré"};
-        for(int i=0;i<4;i++){int code=403+i;if(web!=null&&web.wants(code))rows.add(row(section,names[i],"",Menu.Mark.NONE,()->colour(code)));}
+        for(int i=0;i<4;i++){int code=403+i;if(web!=null&&web.wants(code))rows.add(row(section,names[i],"",Menu.Mark.NONE,()->{if(code==403)pressRed();else colour(code);}));}
     }
     private void coloursDialog(){
         List<Menu.Row> rows=new ArrayList<>();colours(rows,"");
@@ -709,9 +769,9 @@ import java.util.function.Consumer;
     }
     private void updatePlaybackFacts(ReceiverClient.Service service){
         if(overlayView==null||stage.playing()==null||live==null||service==null)return;
-        String facts=live.facts();boolean page=web!=null&&web.open();
+        String facts=live.facts();boolean page=web!=null&&web.offers();
         stage.media(facts.isEmpty()?"Formát zatím neznámý":facts);
-        stage.signal(NetworkCatalogue.muxLabel(NetworkCatalogue.mux("enigma:"+service.ref()))+" · "+(mediaSignal.isEmpty()?"Signál neověřen":mediaSignal));
+        stage.signal((service.online()?"IPTV":NetworkCatalogue.muxLabel(NetworkCatalogue.mux(NetworkChannels.key(service))))+" · "+(mediaSignal.isEmpty()?"Signál neověřen":mediaSignal));
         stage.hbbtv(page?"HbbTV":"",page);redrawStage();
     }
     private void refreshPlaybackSignal(ReceiverClient c,ReceiverClient.Service service,int ticket){
@@ -719,31 +779,10 @@ import java.util.function.Consumer;
             JSONObject signal=c.optional("/api/tunersignal");String after=MuxHandoff.current(c.optional("/api/getcurrent"));return before.equalsIgnoreCase(after)?PlaybackFacts.signal(signal):"Signál neověřen";},
             value->{if(ticket==playbackTicket&&live!=null){mediaSignal=value;updatePlaybackFacts(service);}},e->{});
     }
-    private static final int SOUND=androidx.media3.common.C.TRACK_TYPE_AUDIO,TEXT=androidx.media3.common.C.TRACK_TYPE_TEXT;
     private void tracksDialog(){
-        if(live==null)return;final androidx.media3.common.Player player=live.player;List<Menu.Row> rows=new ArrayList<>();
-        boolean describes=live.describes(),described=live.described();
-        if(describes||described)rows.add(row("ZVUK","Popis pro nevidomé",describes?"komentář přes hlavní zvuk":"tenhle pořad ho teď nemá",described?Menu.Mark.ON:Menu.Mark.OFF,()->describe(!described)));
-        for(int type:new int[]{SOUND,TEXT}){
-            List<androidx.media3.common.TrackSelectionOverride> picks=new ArrayList<>();List<Tracks.Track> facts=new ArrayList<>();List<String> details=new ArrayList<>();List<Boolean> on=new ArrayList<>();
-            for(var group:player.getCurrentTracks().getGroups())if(group.getType()==type)for(int i=0;i<group.length;i++){
-                var f=group.getTrackFormat(i);
-                // The voice alone is of no use to anybody; it is in the first line, mixed.
-                if(!group.isTrackSupported(i)||type==SOUND&&live.kind(f)!=TransportAudio.Kind.MAIN&&(describes||!live.standalone(f)))continue;
-                picks.add(new androidx.media3.common.TrackSelectionOverride(group.getMediaTrackGroup(),i));on.add(group.isTrackSelected(i));
-                facts.add(new Tracks.Track(f.language==null?"":f.language,0,type==SOUND&&live.kind(f)!=TransportAudio.Kind.MAIN,(f.roleFlags&androidx.media3.common.C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND)!=0,false,f.label==null?"":f.label));
-                String speakers=f.channelCount==1?"mono":f.channelCount==2?"stereo":f.channelCount==6?"5.1":f.channelCount>0?f.channelCount+" kanálů":"";
-                details.add(type==TEXT?"":PlaybackFacts.codec(f.sampleMimeType).replace("E-AC-3","Dolby Digital Plus").replace("AC-3","Dolby Digital")+(speakers.isEmpty()?"":" · "+speakers));
-            }
-            if(picks.isEmpty())continue;
-            if(type==TEXT)rows.add(row("TITULKY","Bez titulků","",mark(!on.contains(true)),()->{if(live!=null)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(TEXT,true).build());}));
-            List<String> names=Tracks.names(facts,new Tracks.Words(type==SOUND?"Zvuk %1$d":"Titulky %1$d","Původní znění","Více jazyků","popis pro nevidomé","pro neslyšící"),new Locale("cs","CZ"));
-            for(int i=0;i<picks.size();i++){var pick=picks.get(i);String[] name=names.get(i).split(", ",2);String more=name.length>1?name[1]:"";
-                rows.add(row(type==SOUND?"ZVUK":"TITULKY",name[0],more+(more.isEmpty()||details.get(i).isEmpty()?"":" · ")+details.get(i),mark(on.get(i)),()->{
-                    if(live==null)return;if(type==SOUND)describe(false);
-                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(type,false).setOverrideForType(pick).build());}));}
-        }
+        if(live==null)return;List<Menu.Row> rows=new ArrayList<>();LiveTracks.rows(rows,live,this::describe);
         rows.add(row("OBRAZ","Vylepšení obrazu",switch(sharpMode()){case OFF->"Vypnuto";case ON->"Zapnuto";default->"Porovnání";},Menu.Mark.NONE,this::pictureDialog));
+        if(stage.playing()!=null)online(rows,"HBBTV",stage.playing());
         colours(rows,"TLAČÍTKA HBBTV");
         open("Zvuk, titulky a obraz",stage.playing()==null?"":stage.playing().name(),rows);
     }

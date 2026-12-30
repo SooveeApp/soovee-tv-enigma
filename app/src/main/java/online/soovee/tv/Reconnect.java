@@ -1,6 +1,6 @@
 package online.soovee.tv;
 
-/** How long to go on trying when the receiver stops sending: a short outage must not end the watching. */
+/** How long to go on trying when the station stops coming: a short outage must not end the watching. */
 final class Reconnect {
     static final long GIVE_UP = -1, PATIENCE = 60_000, STEADY = 10_000;
     private static final long[] WAITS = {300, 1000, 2000, 4000, 5000};

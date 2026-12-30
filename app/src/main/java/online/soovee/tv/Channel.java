@@ -6,19 +6,36 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** One channel as the TV lists it. */
+/**
+ * One channel as the TV lists it.
+ * @param transport the multiplex it comes in, 0 when that is not known
+ */
 record Channel(long id, String inputId, String number, String name, String type, String serviceType,
-               boolean browsable, boolean searchable, int network, int service, boolean high) {
+               boolean browsable, boolean searchable, int network, int service, boolean high, int transport) {
+    /** The beginning of the key of what comes from a playlist. */
+    static final String ONLINE = "iptv:";
+
+    Channel(long id, String inputId, String number, String name, String type, String serviceType,
+            boolean browsable, boolean searchable, int network, int service, boolean high) {
+        this(id, inputId, number, name, type, serviceType, browsable, searchable, network, service, high, 0);
+    }
 
     Channel as(String shownNumber, String shownName) {
         return new Channel(id, inputId, shownNumber, shownName, type, serviceType, browsable, searchable,
-                network, service, high);
+                network, service, high, transport);
     }
 
-    /** The same channel after a new scan: that gives it another id, the broadcaster's numbers stay. */
+    boolean online() {
+        return inputId.startsWith(ONLINE);
+    }
+
+    /**
+     * The same channel after a new scan: that gives it another id, the broadcaster's numbers stay. Two multiplexes may
+     * use one service number for two stations, so the multiplex belongs to it.
+     */
     String key() {
-        if(inputId.startsWith("enigma:")) return inputId;
-        return service > 0 ? network + ":" + service : "name:" + name;
+        if (online() || inputId.startsWith("enigma:")) return inputId;
+        return service > 0 ? network + ":" + service + (transport > 0 ? ":" + transport : "") : "name:" + name;
     }
 
     /** Where the channel with this key is, or -1. */

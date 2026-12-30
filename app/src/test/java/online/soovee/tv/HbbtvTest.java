@@ -37,7 +37,33 @@ public class HbbtvTest {
         assertNull(Hbbtv.page(channel("ČT1", "SERVICE_TYPE_AUDIO")));
     }
 
+    @Test
+    public void onlyNovaAndPrimaPlayLiveOnline() {
+        for (String nova : new String[]{"Nova HD", "Nova Krimi"}) assertEquals(nova, 2, Hbbtv.online(channel(nova, "SERVICE_TYPE_AUDIO_VIDEO")).size());
+        for (String prima : new String[]{"Prima", "Prima COOL", "CNN Prima News"}) assertEquals(prima, 1, Hbbtv.online(channel(prima, "SERVICE_TYPE_AUDIO_VIDEO")).size());
+        for (String other : new String[]{"ČT1", "Óčko", "TV Barrandov", "JOJ Family"}) assertTrue(other, Hbbtv.online(channel(other, "SERVICE_TYPE_AUDIO_VIDEO")).isEmpty());
+        assertTrue(Hbbtv.online(channel("Nova", "SERVICE_TYPE_AUDIO")).isEmpty());
+        // Closing such a page leads back to the channel's own.
+        for (Hbbtv.Online one : Hbbtv.online(channel("Nova", "SERVICE_TYPE_AUDIO_VIDEO"))) assertFalse(Hbbtv.home(one.url(), page("Nova")));
+    }
+
     /** The crossing sends each station to a page of its own; closing that one is not a return from an archive. */
+    @Test
+    public void aRadioOpensOnlyWhatItBroadcasts() {
+        Channel radio = channel("CRo RADIO WAVE", "SERVICE_TYPE_AUDIO");
+        String page = "http://dispatcher.hybridtv.cra.cz/tv/5a0d6627e3a3ab1cf9267922/";
+        assertEquals(page, Hbbtv.address(radio, page));
+        assertNull(Hbbtv.address(radio, null));
+        assertNull(Hbbtv.address(radio, "dvb://current.ait/1.1"));
+    }
+
+    @Test
+    public void aPageWithOnlyItsRedButtonWaits() {
+        assertTrue(Hbbtv.waiting(0));
+        assertTrue(Hbbtv.waiting(Hbbtv.RED));
+        assertFalse(Hbbtv.waiting(Hbbtv.RED | Hbbtv.NAVIGATION));
+    }
+
     @Test
     public void theStationsOwnPageIsHome() {
         String nova = page("Nova"), ct = page("ČT1");
